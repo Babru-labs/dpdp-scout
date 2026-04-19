@@ -1,0 +1,68 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Platform Notes
+
+- **Python 3.13** is the supported runtime. Tested and green on Python 3.13.3 / Windows 11.
+- **spaCy 3.8.14** is pinned (not 3.7.5). spaCy 3.7.x has no pre-built wheel for Python 3.13 and fails to compile from source on Windows (requires LLVM/clang for `blis`). 3.8.x ships native wheels.
+- **ASCII-only output in CLI scripts.** Windows uses cp1252 by default; Unicode characters like `→` or `⚡` cause `UnicodeEncodeError`. Use plain ASCII equivalents (`->`, `**`) in any `print()` output.
+
+## Commands
+
+```bash
+# Install dependencies
+pip install -r requirements.txt
+python -m spacy download en_core_web_sm
+
+# Run the API server (dev)
+uvicorn app.api.main:app --reload --port 8000
+
+# Run all tests
+pytest tests/ -v
+
+# Run a single test file
+pytest tests/test_indian_recognizers.py -v
+
+# Run the demo (no AWS credentials needed)
+python demo_mock_scan.py
+
+# Lint / format
+ruff check .
+black .
+```
+
+## Architecture
+
+**DPDP Scout** is a compliance scanner that discovers personal data in AWS, classifies Indian PII, and maps findings to DPDP Act violations. The pipeline flows through three layers:
+
+### Scan Pipeline (`app/compliance/orchestrator.py`)
+Five-step workflow: discover data stores → sample fields → classify PII → evaluate DPDP rules → score and return `ScanReport`. The orchestrator is the central coordinator; it calls the scanner, classifier, and rules engine in sequence.
+
+### Scanner Layer (`app/scanners/`)
+`BaseScanner` defines the interface: `list_data_stores()` and `sample_fields()`. `AwsScanner` implements it for S3, RDS, and DynamoDB using boto3. Adding support for a new cloud provider means subclassing `BaseScanner`.
+
+### Classifier Layer (`app/classifiers/`)
+Wraps Microsoft Presidio with 9 custom Indian PII recognizers (`indian_recognizers.py`): Aadhaar, PAN, GSTIN, Voter ID, Driving License, Indian Phone, IFSC, Bank Account, Passport. Two classification paths:
+- `classify_sample()` — runs Presidio NLP over up to 100 sampled rows
+- `classify_column_name()` — cheap heuristic on column name alone (fallback)
+
+Detection threshold: ≥30% match rate AND ≥50% confidence.
+
+### Rules Engine (`app/compliance/dpdp_rules.py`)
+Seven DPDP Act rules (R1–R6 + scoring), each mapping to a specific section of the Act. Severity: CRITICAL (−25 pts), HIGH (−10), MEDIUM (−3), LOW (−1). Score starts at 100; grade is A–F. R2 (public store + PII) is the only CRITICAL rule.
+
+### API Layer (`app/api/main.py`)
+Four FastAPI endpoints. Scans are kicked off via `POST /api/scans`, run in a `BackgroundTask`, and polled via `GET /api/scans/{scan_id}`. State is stored in an in-memory dict — **no persistence yet**. The Pydantic request/response models live in the same file.
+
+## Current MVP Constraints
+
+- **No database**: scan results live in memory and are lost on restart. PostgreSQL + SQLAlchemy + Alembic are installed but not wired up.
+- **No auth**: all endpoints are unauthenticated.
+- **RDS sampling is metadata-only**: actual table-row sampling is not implemented.
+- **No Parquet/Avro parsing** for S3 objects — only structured text/CSV.
+- Production deployment needs Celery/Arq replacing `BackgroundTasks`.
+
+## Environment
+
+Copy `.env.example` → `.env`. For local dev, only `LOG_LEVEL` is required; AWS credentials come from the standard boto3 credential chain (env vars, `~/.aws/credentials`, instance profile). `DATABASE_URL` is unused until Week 2 persistence is added.
