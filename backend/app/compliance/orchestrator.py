@@ -6,7 +6,7 @@ Coordinates the scan workflow:
   2. For each store, sample fields
   3. Classifier identifies PII in samples
   4. Compliance engine evaluates findings against DPDP rules
-  5. Result is a ScanReport ready for the dashboard
+  5. Result is a ScanReport ready for persistence + dashboard
 """
 import logging
 from dataclasses import dataclass, field
@@ -21,6 +21,7 @@ from app.compliance.dpdp_rules import (
     ComplianceScore,
     calculate_compliance_score,
 )
+from app.schemas import ScanError
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +37,7 @@ class ScanReport:
     findings: List[ScanFinding]
     gaps: List[DPDPGap]
     compliance_score: ComplianceScore
-    errors: List[str] = field(default_factory=list)
+    errors: List[ScanError] = field(default_factory=list)
 
 
 class ScanOrchestrator:
@@ -47,43 +48,57 @@ class ScanOrchestrator:
 
     def run_scan(self, scanner: BaseScanner, scan_id: str) -> ScanReport:
         started = datetime.utcnow()
-        errors: List[str] = []
+        errors: List[ScanError] = []
 
         # Step 1: discover data stores
         try:
             stores = scanner.list_data_stores()
         except Exception as e:
             logger.exception("Discovery failed")
-            errors.append(f"Discovery failed: {e}")
+            errors.append(ScanError(
+                stage="discovery",
+                resource="",
+                message=str(e),
+                timestamp=datetime.utcnow().isoformat(),
+            ))
             stores = []
 
         logger.info(f"[{scan_id}] Discovered {len(stores)} stores")
 
-        # Step 2 + 3: sample each store, classify
+        # Steps 2 + 3: sample each store, classify
         findings: List[ScanFinding] = []
         for store in stores:
             try:
                 fields = scanner.sample_fields(store, self.sample_size)
             except Exception as e:
                 logger.exception(f"Sampling failed for {store.display_name}")
-                errors.append(f"Sampling {store.display_name}: {e}")
+                errors.append(ScanError(
+                    stage="sampling",
+                    resource=store.identifier,
+                    message=str(e),
+                    timestamp=datetime.utcnow().isoformat(),
+                ))
                 continue
 
-            logger.info(
-                f"[{scan_id}] {store.display_name}: sampled {len(fields)} fields"
-            )
+            logger.info(f"[{scan_id}] {store.display_name}: sampled {len(fields)} fields")
 
             for field_obj in fields:
-                # First try column-name heuristic (cheap, no NLP)
-                name_hint = self.classifier.classify_column_name(field_obj.name)
+                try:
+                    name_hint = self.classifier.classify_column_name(field_obj.name)
+                    classification = self.classifier.classify_sample(
+                        samples=field_obj.sample_values,
+                        column_name=field_obj.name,
+                    )
+                except Exception as e:
+                    logger.exception(f"Classification failed for {field_obj.name}")
+                    errors.append(ScanError(
+                        stage="classification",
+                        resource=store.identifier,
+                        message=f"{field_obj.name}: {e}",
+                        timestamp=datetime.utcnow().isoformat(),
+                    ))
+                    continue
 
-                # Then verify/refine with sample classification (NLP)
-                classification = self.classifier.classify_sample(
-                    samples=field_obj.sample_values,
-                    column_name=field_obj.name,
-                )
-
-                # Decide what to record
                 if classification and classification.is_likely_pii:
                     findings.append(ScanFinding(
                         data_store=store,
@@ -99,8 +114,6 @@ class ScanOrchestrator:
                         },
                     ))
                 elif name_hint and not classification:
-                    # Column name strongly suggests PII but we couldn't sample
-                    # (e.g., no read access to data). Record as lower confidence.
                     findings.append(ScanFinding(
                         data_store=store,
                         field_name=field_obj.name,
