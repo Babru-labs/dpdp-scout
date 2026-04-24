@@ -2,29 +2,111 @@
 FastAPI app — DPDP Scout scan endpoints.
 
 Endpoints:
-  POST /api/scans              — kick off a scan
-  GET  /api/scans/{id}         — get scan status + results
-  GET  /api/scans              — list all scans (dashboard)
+  POST /api/connections              — register a customer's cross-account IAM role
+  GET  /api/connections              — list connections for the default org
+  GET  /api/connections/{id}/verify  — test AssumeRole + GetCallerIdentity
+  GET  /api/connections/{id}/cloudformation — serve the CFN deployment template
+  POST /api/scans                    — kick off a scan (connection_id required)
+  GET  /api/scans/{id}               — get scan status + results
+  GET  /api/scans                    — list all scans (dashboard)
   GET  /api/health
-
-Scans run as FastAPI BackgroundTasks (sync orchestrator blocks event loop — acceptable
-for MVP; migrate to Celery/Arq before production).
 """
+import os
+import re
+import secrets
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
 
 import uuid6
+from botocore.exceptions import ClientError
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
-from pydantic import BaseModel, Field
+from fastapi.responses import Response
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.compliance.orchestrator import ScanOrchestrator, ScanReport
 from app.db.session import async_session_factory, get_db, get_session
-from app.models import Gap, Organization, Scan, ScannedDataStore, Finding
-from app.scanners.aws_scanner import AWSCredentials, AWSScanner
+from app.models import AWSConnection, Gap, Organization, Scan, ScannedDataStore, Finding
+from app.scanners.aws_scanner import AWSScanner, verify_role_assumption
+
+
+# ---------------------------------------------------------------------------
+# CloudFormation template — served with external_id + account ID substituted
+# Placeholders: DPDP_SCOUT_ACCOUNT_ID, DPDP_SCOUT_EXTERNAL_ID
+# ---------------------------------------------------------------------------
+_CFN_TEMPLATE = """\
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  DPDP Scout - Cross-account read-only scanning role.
+  Deploy this in your AWS account to allow DPDP Scout to scan
+  your S3, RDS, and DynamoDB resources for DPDP Act compliance.
+
+Parameters:
+  ExternalId:
+    Type: String
+    Default: "DPDP_SCOUT_EXTERNAL_ID"
+    Description: >
+      Unique external ID for confused-deputy protection.
+      Pre-filled by DPDP Scout — do not change.
+
+Resources:
+  DPDPScoutScannerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: DPDPScoutScanner
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: "arn:aws:iam::DPDP_SCOUT_ACCOUNT_ID:root"
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                sts:ExternalId: !Ref ExternalId
+      Policies:
+        - PolicyName: DPDPScoutReadOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: S3Discovery
+                Effect: Allow
+                Action:
+                  - s3:ListAllMyBuckets
+                  - s3:GetBucketLocation
+                  - s3:GetEncryptionConfiguration
+                  - s3:GetBucketPublicAccessBlock
+                  - s3:ListBucket
+                  - s3:GetObject
+                Resource: "*"
+              - Sid: RDSDiscovery
+                Effect: Allow
+                Action:
+                  - rds:DescribeDBInstances
+                Resource: "*"
+              - Sid: DynamoDBDiscovery
+                Effect: Allow
+                Action:
+                  - dynamodb:ListTables
+                  - dynamodb:DescribeTable
+                  - dynamodb:Scan
+                Resource: "*"
+              - Sid: STSVerify
+                Effect: Allow
+                Action:
+                  - sts:GetCallerIdentity
+                Resource: "*"
+
+Outputs:
+  RoleArn:
+    Description: Copy this Role ARN into DPDP Scout
+    Value: !GetAtt DPDPScoutScannerRole.Arn
+"""
+
+_ROLE_ARN_RE = re.compile(r"^arn:aws:iam::\d{12}:role/[\w+=,.@/-]+$")
 
 
 # ---------------------------------------------------------------------------
@@ -48,7 +130,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="DPDP Scout",
     description="DPDP Act compliance scanning for Indian tech companies.",
-    version="0.2.0",
+    version="0.3.0",
     lifespan=lifespan,
 )
 
@@ -56,15 +138,22 @@ app = FastAPI(
 # ---------------------------------------------------------------------------
 # Request / response schemas
 # ---------------------------------------------------------------------------
-class AWSCredentialsInput(BaseModel):
-    access_key_id: str = Field(..., description="AWS access key ID")
-    secret_access_key: str = Field(..., description="AWS secret access key")
-    session_token: str | None = Field(None, description="Optional session token")
-    region: str = Field("ap-south-1", description="AWS region")
+class CreateConnectionRequest(BaseModel):
+    role_arn: str
+    region: str = Field("ap-south-1", description="AWS region to scan")
+
+    @field_validator("role_arn")
+    @classmethod
+    def validate_role_arn(cls, v: str) -> str:
+        if not _ROLE_ARN_RE.match(v):
+            raise ValueError(
+                "role_arn must match arn:aws:iam::<12-digits>:role/<name>"
+            )
+        return v
 
 
 class StartScanRequest(BaseModel):
-    aws_credentials: AWSCredentialsInput
+    connection_id: str = Field(..., description="ID of a registered AWSConnection")
     sample_size: int = Field(100, ge=10, le=1000)
 
 
@@ -75,7 +164,100 @@ class ScanResponse(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Endpoints
+# Endpoints — connections
+# ---------------------------------------------------------------------------
+@app.post("/api/connections", status_code=201)
+async def create_connection(
+    request: CreateConnectionRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """Register a cross-account IAM role. Returns the external_id and a
+    CloudFormation template URL the customer deploys in their AWS account."""
+    connection = AWSConnection(
+        org_id=app.state.default_org_id,
+        role_arn=request.role_arn,
+        external_id=secrets.token_urlsafe(32),
+        region=request.region,
+    )
+    db.add(connection)
+    await db.commit()
+    await db.refresh(connection)
+    return {
+        "connection_id": str(connection.id),
+        "role_arn": connection.role_arn,
+        "external_id": connection.external_id,
+        "region": connection.region,
+        "cloudformation_url": f"/api/connections/{connection.id}/cloudformation",
+    }
+
+
+@app.get("/api/connections")
+async def list_connections(db: AsyncSession = Depends(get_db)):
+    rows = await db.scalars(
+        select(AWSConnection)
+        .where(
+            AWSConnection.org_id == app.state.default_org_id,
+            AWSConnection.not_deleted(),
+        )
+        .order_by(AWSConnection.created_at.desc())
+    )
+    return [
+        {
+            "connection_id": str(c.id),
+            "role_arn": c.role_arn,
+            "region": c.region,
+            "last_scanned_at": c.last_scanned_at.isoformat() if c.last_scanned_at else None,
+        }
+        for c in rows
+    ]
+
+
+@app.get("/api/connections/{connection_id}/verify")
+async def verify_connection(
+    connection_id: str,
+    db: AsyncSession = Depends(get_db),
+):
+    """AssumeRole + GetCallerIdentity to confirm the IAM role is correctly set up."""
+    uid = _parse_uuid(connection_id)
+    connection = await db.scalar(
+        select(AWSConnection).where(
+            AWSConnection.id == uid, AWSConnection.not_deleted()
+        )
+    )
+    if not connection:
+        raise HTTPException(status_code=404, detail="Connection not found")
+    try:
+        return verify_role_assumption(connection.role_arn, connection.external_id)
+    except ClientError as e:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Role assumption failed: {e.response['Error']['Message']}",
+        )
+
+
+@app.get("/api/connections/{connection_id}/cloudformation")
+async def get_cloudformation_template(
+    connection_id: str,
+    db: AsyncSession = Depends(get_db),
+):
+    """Return a ready-to-deploy CloudFormation YAML with external_id pre-filled."""
+    uid = _parse_uuid(connection_id)
+    connection = await db.scalar(
+        select(AWSConnection).where(
+            AWSConnection.id == uid, AWSConnection.not_deleted()
+        )
+    )
+    if not connection:
+        raise HTTPException(status_code=404, detail="Connection not found")
+
+    account_id = os.getenv("DPDP_SCOUT_AWS_ACCOUNT_ID", "ACCOUNT_ID_NOT_CONFIGURED")
+    template = _CFN_TEMPLATE.replace("DPDP_SCOUT_ACCOUNT_ID", account_id)
+    template = template.replace("DPDP_SCOUT_EXTERNAL_ID", connection.external_id)
+    return Response(content=template, media_type="application/x-yaml")
+
+
+# ---------------------------------------------------------------------------
+# Endpoints — scans
 # ---------------------------------------------------------------------------
 @app.get("/api/health")
 def health():
@@ -88,11 +270,22 @@ async def start_scan(
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ):
-    """Kick off a scan. Returns immediately; poll GET /api/scans/{scan_id}."""
+    """Kick off a scan using a registered connection. Returns immediately;
+    poll GET /api/scans/{scan_id} for results."""
+    connection_uid = _parse_uuid(request.connection_id)
+    connection = await db.scalar(
+        select(AWSConnection).where(
+            AWSConnection.id == connection_uid, AWSConnection.not_deleted()
+        )
+    )
+    if not connection:
+        raise HTTPException(status_code=404, detail="Connection not found")
+
     scan_id = uuid6.uuid7()
     scan = Scan(
         id=scan_id,
         org_id=app.state.default_org_id,
+        connection_id=connection_uid,
         status="running",
         started_at=datetime.utcnow(),
         errors=[],
@@ -100,7 +293,7 @@ async def start_scan(
     db.add(scan)
     await db.commit()
 
-    background_tasks.add_task(_run_scan_task, scan_id, request)
+    background_tasks.add_task(_run_scan_task, scan_id, connection_uid, request.sample_size)
 
     return ScanResponse(
         scan_id=str(scan_id),
@@ -153,20 +346,24 @@ async def list_scans(db: AsyncSession = Depends(get_db)):
 # ---------------------------------------------------------------------------
 # Background task
 # ---------------------------------------------------------------------------
-async def _run_scan_task(scan_id: uuid.UUID, request: StartScanRequest):
+async def _run_scan_task(scan_id: uuid.UUID, connection_id: uuid.UUID, sample_size: int):
     async with get_session() as session:
         try:
-            creds = AWSCredentials(
-                access_key_id=request.aws_credentials.access_key_id,
-                secret_access_key=request.aws_credentials.secret_access_key,
-                session_token=request.aws_credentials.session_token,
-                region=request.aws_credentials.region,
+            connection = await session.get(AWSConnection, connection_id)
+            if not connection:
+                raise ValueError(f"Connection {connection_id} not found")
+
+            scanner = AWSScanner.from_connection(
+                role_arn=connection.role_arn,
+                external_id=connection.external_id,
+                region=connection.region,
             )
-            scanner = AWSScanner(credentials=creds)
-            orchestrator = ScanOrchestrator(sample_size=request.sample_size)
-            # run_scan is synchronous — blocks the event loop (acceptable for MVP)
+            orchestrator = ScanOrchestrator(sample_size=sample_size)
             report = orchestrator.run_scan(scanner, scan_id=str(scan_id))
             await _persist_report(session, scan_id, report)
+
+            connection.last_scanned_at = datetime.utcnow()
+            await session.commit()
         except Exception:
             import traceback
             traceback.print_exc()
@@ -181,7 +378,6 @@ async def _persist_report(session: AsyncSession, scan_id: uuid.UUID, report: Sca
     if not scan:
         return
 
-    # Persist data stores and build identifier -> DB row map for finding FKs
     store_map: dict[str, ScannedDataStore] = {}
     for ds in report.data_stores:
         db_store = ScannedDataStore(
@@ -198,7 +394,7 @@ async def _persist_report(session: AsyncSession, scan_id: uuid.UUID, report: Sca
         session.add(db_store)
         store_map[ds.identifier] = db_store
 
-    await session.flush()  # materialise IDs before findings reference them
+    await session.flush()
 
     for f in report.findings:
         db_store = store_map.get(f.data_store.identifier)
@@ -239,13 +435,13 @@ async def _persist_report(session: AsyncSession, scan_id: uuid.UUID, report: Sca
 
 
 # ---------------------------------------------------------------------------
-# Serialisation helpers
+# Helpers
 # ---------------------------------------------------------------------------
 def _parse_uuid(value: str) -> uuid.UUID:
     try:
         return uuid.UUID(value)
     except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid scan ID format")
+        raise HTTPException(status_code=400, detail="Invalid ID format")
 
 
 def _serialize_scan(scan: Scan) -> dict:

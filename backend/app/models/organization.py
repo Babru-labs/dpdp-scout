@@ -10,6 +10,7 @@ from app.models.base import Base, TimestampMixin, SoftDeleteMixin
 
 if TYPE_CHECKING:
     from app.models.scan import Scan
+    from app.models.aws_connection import AWSConnection
 
 
 class Organization(TimestampMixin, SoftDeleteMixin, Base):
@@ -21,5 +22,8 @@ class Organization(TimestampMixin, SoftDeleteMixin, Base):
     name: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
 
     scans: Mapped[list["Scan"]] = relationship(
+        back_populates="organization", cascade="all, delete-orphan"
+    )
+    connections: Mapped[list["AWSConnection"]] = relationship(
         back_populates="organization", cascade="all, delete-orphan"
     )

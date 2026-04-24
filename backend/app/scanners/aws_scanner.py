@@ -22,6 +22,35 @@ from app.scanners.base import BaseScanner, DataStore, DataStoreType, Field
 logger = logging.getLogger(__name__)
 
 
+def verify_role_assumption(role_arn: str, external_id: str) -> dict:
+    """AssumeRole + GetCallerIdentity to confirm the role is reachable.
+
+    Returns account_id and assumed_role_arn on success.
+    Raises botocore.exceptions.ClientError on failure (caller handles HTTP mapping).
+    Assumed credentials are used transiently and never logged.
+    """
+    sts = boto3.client("sts")
+    assumed = sts.assume_role(
+        RoleArn=role_arn,
+        RoleSessionName="dpdp-scout-verify",
+        ExternalId=external_id,
+        DurationSeconds=900,
+    )
+    c = assumed["Credentials"]
+    assumed_sts = boto3.client(
+        "sts",
+        aws_access_key_id=c["AccessKeyId"],
+        aws_secret_access_key=c["SecretAccessKey"],
+        aws_session_token=c["SessionToken"],
+    )
+    identity = assumed_sts.get_caller_identity()
+    return {
+        "account_id": identity["Account"],
+        "assumed_role_arn": identity["Arn"],
+        "verified": True,
+    }
+
+
 class AWSCredentials:
     """Wraps the credentials needed to scan a customer's AWS account.
     
@@ -56,6 +85,27 @@ class AWSScanner(BaseScanner):
     def __init__(self, credentials: AWSCredentials):
         self.credentials = credentials
         self.session = credentials.to_session()
+
+    @classmethod
+    def from_connection(cls, role_arn: str, external_id: str, region: str) -> "AWSScanner":
+        """Assume a customer's cross-account role and return a ready scanner.
+
+        Credentials are short-lived (15 min) and NEVER logged.
+        """
+        sts = boto3.client("sts")
+        assumed = sts.assume_role(
+            RoleArn=role_arn,
+            RoleSessionName="dpdp-scout-scan",
+            ExternalId=external_id,
+            DurationSeconds=900,  # 15 minutes — shortest AWS allows
+        )
+        c = assumed["Credentials"]
+        return cls(credentials=AWSCredentials(
+            access_key_id=c["AccessKeyId"],
+            secret_access_key=c["SecretAccessKey"],
+            session_token=c["SessionToken"],
+            region=region,
+        ))
 
     # -----------------------------------------------------------------
     # Discovery: list all data stores

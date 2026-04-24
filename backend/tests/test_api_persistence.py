@@ -5,30 +5,58 @@ Verifies that the HTTP endpoints correctly read from and write to Postgres.
 Background tasks run in the same event loop, so we can await their completion
 by polling (or by directly inspecting DB state).
 """
+import secrets
 import uuid
 from datetime import datetime
 
 import pytest
 import uuid6
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from app.models import Organization, Scan, ScannedDataStore, Finding, Gap
+from app.models import AWSConnection, Organization, Scan, ScannedDataStore, Finding, Gap
 
 
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+_VALID_ROLE_ARN = "arn:aws:iam::123456789012:role/DPDPScoutScanner"
+
+
+async def _create_connection_via_api(client) -> str:
+    """POST /api/connections and return the connection_id string."""
+    resp = await client.post(
+        "/api/connections",
+        json={"role_arn": _VALID_ROLE_ARN, "region": "ap-south-1"},
+    )
+    assert resp.status_code == 201
+    return resp.json()["connection_id"]
+
+
+async def _create_connection_in_engine(engine, org_id) -> uuid.UUID:
+    """Insert an AWSConnection directly via test_engine for tests that bypass the API."""
+    Session = async_sessionmaker(engine, expire_on_commit=False)
+    connection_id = uuid6.uuid7()
+    async with Session() as s:
+        s.add(AWSConnection(
+            id=connection_id,
+            org_id=org_id,
+            role_arn=_VALID_ROLE_ARN,
+            external_id=secrets.token_urlsafe(32),
+            region="ap-south-1",
+        ))
+        await s.commit()
+    return connection_id
+
+
+# ---------------------------------------------------------------------------
+# POST /api/scans
+# ---------------------------------------------------------------------------
 class TestStartScan:
     async def test_post_creates_db_record(self, client, test_engine):
         """POST /api/scans must create a Scan row with status=running before returning."""
-        response = await client.post(
-            "/api/scans",
-            json={
-                "aws_credentials": {
-                    "access_key_id": "AKIATEST",
-                    "secret_access_key": "test-secret",
-                    "region": "ap-south-1",
-                }
-            },
-        )
+        connection_id = await _create_connection_via_api(client)
+        response = await client.post("/api/scans", json={"connection_id": connection_id})
         assert response.status_code == 200
         data = response.json()
         assert data["status"] == "running"
@@ -38,28 +66,28 @@ class TestStartScan:
         async with Session() as s:
             scan = await s.get(Scan, scan_id)
             assert scan is not None
-            # Background task may complete before we query; accept both states
             assert scan.status in ("running", "complete", "failed")
             assert scan.started_at is not None
+            assert scan.connection_id == uuid.UUID(connection_id)
 
     async def test_scan_id_is_valid_uuid(self, client):
-        response = await client.post(
-            "/api/scans",
-            json={
-                "aws_credentials": {
-                    "access_key_id": "AKIATEST",
-                    "secret_access_key": "test-secret",
-                    "region": "ap-south-1",
-                }
-            },
-        )
+        connection_id = await _create_connection_via_api(client)
+        response = await client.post("/api/scans", json={"connection_id": connection_id})
         assert response.status_code == 200
-        # Must be parseable as UUID — not an integer, not a counter
         scan_id = response.json()["scan_id"]
         parsed = uuid.UUID(scan_id)
-        assert parsed.version in (4, 7)  # uuid4 fallback or uuid7
+        assert parsed.version in (4, 7)
+
+    async def test_unknown_connection_returns_404(self, client):
+        response = await client.post(
+            "/api/scans", json={"connection_id": str(uuid6.uuid7())}
+        )
+        assert response.status_code == 404
 
 
+# ---------------------------------------------------------------------------
+# GET /api/scans/{id}
+# ---------------------------------------------------------------------------
 class TestGetScan:
     async def test_unknown_scan_returns_404(self, client):
         response = await client.get(f"/api/scans/{uuid6.uuid7()}")
@@ -70,20 +98,10 @@ class TestGetScan:
         assert response.status_code == 400
 
     async def test_running_scan_returns_status(self, client, test_engine):
-        """A scan that's still running returns {status: running} with no result body."""
-        response = await client.post(
-            "/api/scans",
-            json={
-                "aws_credentials": {
-                    "access_key_id": "AKIATEST",
-                    "secret_access_key": "test-secret",
-                    "region": "ap-south-1",
-                }
-            },
-        )
+        connection_id = await _create_connection_via_api(client)
+        response = await client.post("/api/scans", json={"connection_id": connection_id})
         scan_id = response.json()["scan_id"]
 
-        # Force status back to running in case bg task already ran
         Session = async_sessionmaker(test_engine, expire_on_commit=False)
         async with Session() as s:
             scan = await s.get(Scan, uuid.UUID(scan_id))
@@ -96,11 +114,9 @@ class TestGetScan:
         assert get_response.json()["status"] == "running"
 
     async def test_complete_scan_returns_full_report(self, client, test_engine):
-        """
-        Write a complete scan with findings+gaps directly into DB,
-        then verify GET /api/scans/{id} returns the full serialised report.
-        """
-        from app.api.main import app
+        """Write a complete scan directly into DB, verify GET returns the full report."""
+        # Create connection via API so it lives in the test DB's default org
+        connection_id = uuid.UUID(await _create_connection_via_api(client))
 
         Session = async_sessionmaker(test_engine, expire_on_commit=False)
         async with Session() as s:
@@ -110,6 +126,7 @@ class TestGetScan:
             now = datetime.utcnow()
             scan = Scan(
                 org_id=org.id,
+                connection_id=connection_id,
                 status="complete",
                 started_at=now,
                 completed_at=now,
@@ -171,6 +188,9 @@ class TestGetScan:
         assert body["gaps"][0]["severity"] == "high"
 
 
+# ---------------------------------------------------------------------------
+# GET /api/scans
+# ---------------------------------------------------------------------------
 class TestListScans:
     async def test_empty_list(self, client):
         response = await client.get("/api/scans")
@@ -178,15 +198,22 @@ class TestListScans:
         assert response.json() == []
 
     async def test_lists_only_non_deleted(self, client, test_engine):
+        connection_id = uuid.UUID(await _create_connection_via_api(client))
+
         Session = async_sessionmaker(test_engine, expire_on_commit=False)
         async with Session() as s:
             org = await s.scalar(select(Organization).where(Organization.name == "default"))
             now = datetime.utcnow()
             scan_visible = Scan(
-                org_id=org.id, status="complete", started_at=now, errors=[]
+                org_id=org.id,
+                connection_id=connection_id,
+                status="complete",
+                started_at=now,
+                errors=[],
             )
             scan_deleted = Scan(
                 org_id=org.id,
+                connection_id=connection_id,
                 status="complete",
                 started_at=now,
                 errors=[],
@@ -202,26 +229,36 @@ class TestListScans:
         assert str(scan_deleted.id) not in ids
 
 
+# ---------------------------------------------------------------------------
+# Persistence across simulated restart
+# ---------------------------------------------------------------------------
 class TestPersistenceAcrossSimulatedRestart:
     async def test_complete_scan_survives_new_session(self, test_engine):
-        """
-        Write a complete scan in one session.
-        Open a brand-new session (simulating a process restart).
-        Verify the data is intact.
-        """
+        """Write a complete scan in one session, read it in a brand-new session."""
         Session = async_sessionmaker(test_engine, expire_on_commit=False)
         scan_id = uuid6.uuid7()
         org_id = uuid6.uuid7()
+        connection_id = uuid6.uuid7()
 
         async with Session() as s1:
             org = Organization(id=org_id, name=f"api-restart-{org_id}")
             s1.add(org)
             await s1.flush()
 
+            s1.add(AWSConnection(
+                id=connection_id,
+                org_id=org_id,
+                role_arn=_VALID_ROLE_ARN,
+                external_id=secrets.token_urlsafe(32),
+                region="ap-south-1",
+            ))
+            await s1.flush()
+
             now = datetime.utcnow()
             scan = Scan(
                 id=scan_id,
                 org_id=org_id,
+                connection_id=connection_id,
                 status="complete",
                 started_at=now,
                 completed_at=now,
@@ -239,11 +276,11 @@ class TestPersistenceAcrossSimulatedRestart:
             s1.add(scan)
             await s1.commit()
 
-        # Simulate restart: fresh engine connection, no shared state
         async with Session() as s2:
             result = await s2.get(Scan, scan_id)
             assert result is not None
             assert result.status == "complete"
             assert result.compliance_score == 49
+            assert result.connection_id == connection_id
             assert result.errors[0]["stage"] == "sampling"
             assert result.errors[0]["message"] == "Access denied"
