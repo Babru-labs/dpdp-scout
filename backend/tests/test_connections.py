@@ -30,6 +30,30 @@ class TestCreateConnection:
         assert data["region"] == "ap-south-1"
         assert "external_id" in data
         assert data["cloudformation_url"].startswith("/api/connections/")
+        assert "launch_stack_url" in data  # null when env var absent, field must exist
+
+    async def test_launch_stack_url_when_s3_configured(self, client, monkeypatch):
+        monkeypatch.setenv(
+            "DPDP_SCOUT_CFN_TEMPLATE_S3_URL",
+            "https://s3.amazonaws.com/dpdp-scout-public/cfn-scanner-role.yaml",
+        )
+        response = await client.post(
+            "/api/connections",
+            json={"role_arn": _VALID_ROLE_ARN, "region": "ap-south-1"},
+        )
+        data = response.json()
+        url = data["launch_stack_url"]
+        assert url is not None
+        assert "console.aws.amazon.com/cloudformation" in url
+        assert "region=ap-south-1" in url
+        assert "param_ExternalId=" + data["external_id"] in url
+        assert "templateURL=" in url
+        assert "stackName=dpdp-scout-connection" in url
+
+    async def test_launch_stack_url_null_without_s3_env(self, client, monkeypatch):
+        monkeypatch.delenv("DPDP_SCOUT_CFN_TEMPLATE_S3_URL", raising=False)
+        response = await client.post("/api/connections", json={"role_arn": _VALID_ROLE_ARN})
+        assert response.json()["launch_stack_url"] is None
 
     async def test_invalid_role_arn_rejected(self, client):
         for bad_arn in [
@@ -87,6 +111,7 @@ class TestListConnections:
         assert items[0]["role_arn"] == _VALID_ROLE_ARN
         assert items[0]["region"] == "us-east-1"
         assert items[0]["last_scanned_at"] is None
+        assert "launch_stack_url" in items[0]
 
 
 # ---------------------------------------------------------------------------
@@ -166,44 +191,50 @@ class TestVerifyConnection:
 # GET /api/connections/{id}/cloudformation
 # ---------------------------------------------------------------------------
 class TestCloudFormationTemplate:
-    async def test_returns_yaml_content_type(self, client):
-        create_resp = await client.post(
-            "/api/connections", json={"role_arn": _VALID_ROLE_ARN}
-        )
-        connection_id = create_resp.json()["connection_id"]
-
-        response = await client.get(f"/api/connections/{connection_id}/cloudformation")
-        assert response.status_code == 200
-        assert "yaml" in response.headers["content-type"]
-
-    async def test_template_contains_external_id(self, client):
-        create_resp = await client.post(
-            "/api/connections", json={"role_arn": _VALID_ROLE_ARN}
-        )
+    async def _create_and_fetch(self, client):
+        create_resp = await client.post("/api/connections", json={"role_arn": _VALID_ROLE_ARN})
+        assert create_resp.status_code == 201
         connection_id = create_resp.json()["connection_id"]
         ext_id = create_resp.json()["external_id"]
-
         response = await client.get(f"/api/connections/{connection_id}/cloudformation")
+        assert response.status_code == 200
+        return response, connection_id, ext_id
+
+    async def test_content_type_is_yaml(self, client):
+        response, _, _ = await self._create_and_fetch(client)
+        assert "yaml" in response.headers["content-type"]
+
+    async def test_content_disposition_triggers_download(self, client):
+        response, connection_id, _ = await self._create_and_fetch(client)
+        disposition = response.headers["content-disposition"]
+        assert disposition.startswith("attachment")
+        assert f"dpdp-scout-connection-{connection_id}.yaml" in disposition
+
+    async def test_template_contains_external_id_as_default(self, client):
+        response, _, ext_id = await self._create_and_fetch(client)
         assert ext_id in response.text
 
-    async def test_template_contains_role_resource(self, client):
-        create_resp = await client.post(
-            "/api/connections", json={"role_arn": _VALID_ROLE_ARN}
-        )
-        connection_id = create_resp.json()["connection_id"]
-
-        response = await client.get(f"/api/connections/{connection_id}/cloudformation")
+    async def test_template_contains_role_resource_and_assumerole(self, client):
+        response, _, _ = await self._create_and_fetch(client)
         assert "DPDPScoutScannerRole" in response.text
         assert "sts:AssumeRole" in response.text
 
-    async def test_template_no_placeholder_leakage(self, client):
-        create_resp = await client.post(
-            "/api/connections", json={"role_arn": _VALID_ROLE_ARN}
-        )
-        connection_id = create_resp.json()["connection_id"]
+    async def test_template_has_tags(self, client):
+        response, _, _ = await self._create_and_fetch(client)
+        assert "ManagedBy" in response.text
+        assert "DPDPScout" in response.text
+        assert "CreatedBy" in response.text
+        assert "CloudFormation" in response.text
 
-        response = await client.get(f"/api/connections/{connection_id}/cloudformation")
+    async def test_template_has_outputs_section(self, client):
+        response, _, _ = await self._create_and_fetch(client)
+        assert "Outputs:" in response.text
+        assert "RoleArn" in response.text
+
+    async def test_template_no_placeholder_leakage(self, client):
+        response, _, _ = await self._create_and_fetch(client)
         assert "DPDP_SCOUT_EXTERNAL_ID" not in response.text
+        assert "DPDP_SCOUT_ACCOUNT_ID" not in response.text
 
     async def test_cloudformation_unknown_connection_returns_404(self, client):
         response = await client.get(f"/api/connections/{uuid6.uuid7()}/cloudformation")

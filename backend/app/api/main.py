@@ -17,6 +17,7 @@ import secrets
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
+from urllib.parse import quote
 
 import uuid6
 from botocore.exceptions import ClientError
@@ -34,23 +35,32 @@ from app.scanners.aws_scanner import AWSScanner, verify_role_assumption
 
 
 # ---------------------------------------------------------------------------
-# CloudFormation template — served with external_id + account ID substituted
-# Placeholders: DPDP_SCOUT_ACCOUNT_ID, DPDP_SCOUT_EXTERNAL_ID
+# CloudFormation template
+#
+# Placeholders substituted at serve time:
+#   DPDP_SCOUT_ACCOUNT_ID  — our AWS account ID (env: DPDP_SCOUT_AWS_ACCOUNT_ID)
+#   DPDP_SCOUT_EXTERNAL_ID — connection's external_id (as the Parameter Default)
+#
+# Launch Stack flow: S3-hosted copy of this template (no Default) + ExternalId
+# passed via ?param_ExternalId= in the console URL. Requires env var
+# DPDP_SCOUT_CFN_TEMPLATE_S3_URL pointing to the public S3 object.
 # ---------------------------------------------------------------------------
 _CFN_TEMPLATE = """\
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >
-  DPDP Scout - Cross-account read-only scanning role.
-  Deploy this in your AWS account to allow DPDP Scout to scan
-  your S3, RDS, and DynamoDB resources for DPDP Act compliance.
+  DPDP Scout scanner role. Creates a read-only cross-account IAM role that
+  allows DPDP Scout to discover and classify personal data in your S3 buckets,
+  RDS instances, and DynamoDB tables for DPDP Act 2023 compliance reporting.
+  All permissions are read-only; no data is modified or deleted.
 
 Parameters:
   ExternalId:
     Type: String
     Default: "DPDP_SCOUT_EXTERNAL_ID"
+    MinLength: 32
     Description: >
-      Unique external ID for confused-deputy protection.
-      Pre-filled by DPDP Scout — do not change.
+      Unique external ID for confused-deputy protection. Pre-filled by DPDP
+      Scout — do not change this value.
 
 Resources:
   DPDPScoutScannerRole:
@@ -67,6 +77,11 @@ Resources:
             Condition:
               StringEquals:
                 sts:ExternalId: !Ref ExternalId
+      Tags:
+        - Key: ManagedBy
+          Value: DPDPScout
+        - Key: CreatedBy
+          Value: CloudFormation
       Policies:
         - PolicyName: DPDPScoutReadOnly
           PolicyDocument:
@@ -102,11 +117,32 @@ Resources:
 
 Outputs:
   RoleArn:
-    Description: Copy this Role ARN into DPDP Scout
+    Description: >
+      Paste this Role ARN into DPDP Scout to complete setup, then click Verify.
     Value: !GetAtt DPDPScoutScannerRole.Arn
 """
 
 _ROLE_ARN_RE = re.compile(r"^arn:aws:iam::\d{12}:role/[\w+=,.@/-]+$")
+
+
+def _launch_stack_url(connection: "AWSConnection") -> str | None:
+    """Build the AWS Console 'Launch Stack' URL for one-click CFN deployment.
+
+    Requires DPDP_SCOUT_CFN_TEMPLATE_S3_URL to point to the S3-hosted generic
+    template (ExternalId as a required Parameter, no Default). Returns None when
+    the env var is absent so callers can surface a clear 'not yet configured' signal.
+    """
+    s3_url = os.getenv("DPDP_SCOUT_CFN_TEMPLATE_S3_URL")
+    if not s3_url:
+        return None
+    return (
+        "https://console.aws.amazon.com/cloudformation/home"
+        f"?region={connection.region}"
+        "#/stacks/create/review"
+        f"?stackName=dpdp-scout-connection"
+        f"&templateURL={quote(s3_url, safe='')}"
+        f"&param_ExternalId={connection.external_id}"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -188,6 +224,7 @@ async def create_connection(
         "external_id": connection.external_id,
         "region": connection.region,
         "cloudformation_url": f"/api/connections/{connection.id}/cloudformation",
+        "launch_stack_url": _launch_stack_url(connection),
     }
 
 
@@ -207,6 +244,7 @@ async def list_connections(db: AsyncSession = Depends(get_db)):
             "role_arn": c.role_arn,
             "region": c.region,
             "last_scanned_at": c.last_scanned_at.isoformat() if c.last_scanned_at else None,
+            "launch_stack_url": _launch_stack_url(c),
         }
         for c in rows
     ]
@@ -253,7 +291,12 @@ async def get_cloudformation_template(
     account_id = os.getenv("DPDP_SCOUT_AWS_ACCOUNT_ID", "ACCOUNT_ID_NOT_CONFIGURED")
     template = _CFN_TEMPLATE.replace("DPDP_SCOUT_ACCOUNT_ID", account_id)
     template = template.replace("DPDP_SCOUT_EXTERNAL_ID", connection.external_id)
-    return Response(content=template, media_type="application/x-yaml")
+    filename = f"dpdp-scout-connection-{connection.id}.yaml"
+    return Response(
+        content=template,
+        media_type="application/x-yaml",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 # ---------------------------------------------------------------------------
