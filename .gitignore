@@ -43,8 +43,9 @@ Thumbs.db
 # Alembic
 alembic/versions/*.pyc
 
-# Claude Code local settings (machine-specific permissions)
-.claude/settings.local.json
+# Claude Code — ignore everything except the shared settings file
+.claude/*
+!.claude/settings.json
 
 # Stale context / continuation prompts
 CLAUDE_CONTEXT.md
