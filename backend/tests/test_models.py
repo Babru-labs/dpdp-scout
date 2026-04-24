@@ -2,6 +2,7 @@
 Model-layer tests: create + query each entity, verify relationships,
 and confirm persistence survives a fresh session (simulated restart).
 """
+import secrets
 from datetime import datetime
 
 import pytest
@@ -9,7 +10,7 @@ import uuid6
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.models import Finding, Gap, Organization, Scan, ScannedDataStore
+from app.models import AWSConnection, Finding, Gap, Organization, Scan, ScannedDataStore
 
 
 # ---------------------------------------------------------------------------
@@ -57,13 +58,14 @@ class TestOrganization:
 # Scan
 # ---------------------------------------------------------------------------
 class TestScan:
-    async def test_create_with_org(self, db: AsyncSession):
+    async def test_create_with_org(self, db: AsyncSession, connection: AWSConnection):
         org = Organization(name="scan-org")
         db.add(org)
         await db.flush()
 
         scan = Scan(
             org_id=org.id,
+            connection_id=connection.id,
             status="running",
             started_at=datetime.utcnow(),
             errors=[],
@@ -76,7 +78,7 @@ class TestScan:
         assert result.status == "running"
         assert result.org_id == org.id
 
-    async def test_complete_scan(self, db: AsyncSession):
+    async def test_complete_scan(self, db: AsyncSession, connection: AWSConnection):
         org = Organization(name="complete-org")
         db.add(org)
         await db.flush()
@@ -84,6 +86,7 @@ class TestScan:
         now = datetime.utcnow()
         scan = Scan(
             org_id=org.id,
+            connection_id=connection.id,
             status="complete",
             started_at=now,
             completed_at=now,
@@ -100,7 +103,7 @@ class TestScan:
         assert result.compliance_score == 75
         assert result.compliance_grade == "B"
 
-    async def test_errors_json_shape(self, db: AsyncSession):
+    async def test_errors_json_shape(self, db: AsyncSession, connection: AWSConnection):
         org = Organization(name="err-org")
         db.add(org)
         await db.flush()
@@ -113,6 +116,7 @@ class TestScan:
         }
         scan = Scan(
             org_id=org.id,
+            connection_id=connection.id,
             status="failed",
             started_at=datetime.utcnow(),
             errors=[error],
@@ -124,12 +128,12 @@ class TestScan:
         assert scan.errors[0]["stage"] == "discovery"
         assert scan.errors[0]["message"] == "Connection refused"
 
-    async def test_soft_delete(self, db: AsyncSession):
+    async def test_soft_delete(self, db: AsyncSession, connection: AWSConnection):
         org = Organization(name="soft-del-scan-org")
         db.add(org)
         await db.flush()
 
-        scan = Scan(org_id=org.id, status="complete", started_at=datetime.utcnow(), errors=[])
+        scan = Scan(org_id=org.id, connection_id=connection.id, status="complete", started_at=datetime.utcnow(), errors=[])
         db.add(scan)
         await db.flush()
 
@@ -144,12 +148,12 @@ class TestScan:
 # ScannedDataStore
 # ---------------------------------------------------------------------------
 class TestScannedDataStore:
-    async def test_create_and_query(self, db: AsyncSession):
+    async def test_create_and_query(self, db: AsyncSession, connection: AWSConnection):
         org = Organization(name="ds-org")
         db.add(org)
         await db.flush()
 
-        scan = Scan(org_id=org.id, status="running", started_at=datetime.utcnow(), errors=[])
+        scan = Scan(org_id=org.id, connection_id=connection.id, status="running", started_at=datetime.utcnow(), errors=[])
         db.add(scan)
         await db.flush()
 
@@ -176,12 +180,12 @@ class TestScannedDataStore:
 # Finding
 # ---------------------------------------------------------------------------
 class TestFinding:
-    async def test_create_with_data_store(self, db: AsyncSession):
+    async def test_create_with_data_store(self, db: AsyncSession, connection: AWSConnection):
         org = Organization(name="finding-org")
         db.add(org)
         await db.flush()
 
-        scan = Scan(org_id=org.id, status="running", started_at=datetime.utcnow(), errors=[])
+        scan = Scan(org_id=org.id, connection_id=connection.id, status="running", started_at=datetime.utcnow(), errors=[])
         db.add(scan)
         await db.flush()
 
@@ -218,12 +222,12 @@ class TestFinding:
 # Gap
 # ---------------------------------------------------------------------------
 class TestGap:
-    async def test_create_and_query(self, db: AsyncSession):
+    async def test_create_and_query(self, db: AsyncSession, connection: AWSConnection):
         org = Organization(name="gap-org")
         db.add(org)
         await db.flush()
 
-        scan = Scan(org_id=org.id, status="complete", started_at=datetime.utcnow(), errors=[])
+        scan = Scan(org_id=org.id, connection_id=connection.id, status="complete", started_at=datetime.utcnow(), errors=[])
         db.add(scan)
         await db.flush()
 
@@ -255,15 +259,27 @@ class TestPersistenceAcrossRestart:
         Session = async_sessionmaker(test_engine, expire_on_commit=False)
         scan_id = uuid6.uuid7()
         org_id = uuid6.uuid7()
+        connection_id = uuid6.uuid7()
 
         async with Session() as s1:
             org = Organization(id=org_id, name=f"restart-org-{org_id}")
             s1.add(org)
             await s1.flush()
 
+            conn = AWSConnection(
+                id=connection_id,
+                org_id=org_id,
+                role_arn="arn:aws:iam::123456789012:role/DPDPScoutScanner",
+                external_id=secrets.token_urlsafe(32),
+                region="ap-south-1",
+            )
+            s1.add(conn)
+            await s1.flush()
+
             scan = Scan(
                 id=scan_id,
                 org_id=org_id,
+                connection_id=connection_id,
                 status="complete",
                 started_at=datetime.utcnow(),
                 completed_at=datetime.utcnow(),

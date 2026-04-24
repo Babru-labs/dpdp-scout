@@ -17,13 +17,15 @@ Design notes
 """
 import asyncio
 import os
+import secrets
 
 import pytest
+import uuid6
 from sqlalchemy.pool import NullPool
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy import select
 
-from app.models import Base, Organization
+from app.models import Base, Organization, AWSConnection
 
 TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL",
@@ -94,6 +96,27 @@ async def db(setup_database) -> AsyncSession:
         yield session
     await engine.dispose()
     await _truncate_all()
+
+
+@pytest.fixture
+async def connection(db: AsyncSession) -> AWSConnection:
+    """A persisted AWSConnection for tests that construct Scan rows directly.
+
+    Uses a dedicated org so it doesn't conflict with 'default' org tests.
+    Flushed (not committed) — lives for the duration of the test's db session.
+    """
+    org = Organization(name=f"conn-fixture-org-{uuid6.uuid7()}")
+    db.add(org)
+    await db.flush()
+    conn = AWSConnection(
+        org_id=org.id,
+        role_arn="arn:aws:iam::123456789012:role/DPDPScoutScanner",
+        external_id=secrets.token_urlsafe(32),
+        region="ap-south-1",
+    )
+    db.add(conn)
+    await db.flush()
+    return conn
 
 
 @pytest.fixture

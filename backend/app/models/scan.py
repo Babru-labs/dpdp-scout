@@ -11,6 +11,7 @@ from app.models.base import Base, TimestampMixin, SoftDeleteMixin
 
 if TYPE_CHECKING:
     from app.models.organization import Organization
+    from app.models.aws_connection import AWSConnection
     from app.models.data_store import ScannedDataStore
     from app.models.finding import Finding
     from app.models.gap import Gap
@@ -25,6 +26,11 @@ class Scan(TimestampMixin, SoftDeleteMixin, Base):
     org_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    connection_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("aws_connections.id", ondelete="RESTRICT"),
         nullable=False,
     )
     status: Mapped[str] = mapped_column(
@@ -44,6 +50,7 @@ class Scan(TimestampMixin, SoftDeleteMixin, Base):
     errors: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
 
     organization: Mapped["Organization"] = relationship(back_populates="scans")
+    connection: Mapped["AWSConnection"] = relationship(back_populates="scans")
     data_stores: Mapped[list["ScannedDataStore"]] = relationship(
         back_populates="scan", cascade="all, delete-orphan"
     )
