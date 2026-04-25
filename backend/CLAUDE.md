@@ -56,14 +56,16 @@ Seven DPDP Act rules (R1–R6 + scoring), each mapping to a specific section of 
 Eight FastAPI endpoints (v0.3.0). Scans are kicked off via `POST /api/scans`, run in a `BackgroundTask`, and polled via `GET /api/scans/{scan_id}`. All state is persisted to Postgres. The Pydantic request/response models live in the same file.
 
 Endpoints:
-- `POST /api/connections` — register a cross-account IAM role; returns external_id + CFN template URL
-- `GET  /api/connections` — list connections for the default org
-- `GET  /api/connections/{id}/verify` — test AssumeRole + GetCallerIdentity
-- `GET  /api/connections/{id}/cloudformation` — serve the CFN YAML template
-- `POST /api/scans` — kick off a scan (connection_id required)
-- `GET  /api/scans/{id}` — get scan status + full results
-- `GET  /api/scans` — list scans for the default org
-- `GET  /api/health` — liveness check
+- `POST   /api/connections` — register a cross-account IAM role; returns external_id + CFN template URL
+- `GET    /api/connections` — list connections for the default org
+- `GET    /api/connections/{id}` — single connection + embedded scan history (cap 50); returns `role_arn`, `created_at`, `scans[]`
+- `POST   /api/connections/{id}/verify` — test AssumeRole + GetCallerIdentity
+- `DELETE /api/connections/{id}` — soft-delete (sets `deleted_at`); scan history preserved
+- `GET    /api/connections/{id}/cloudformation` — serve the CFN YAML template
+- `POST   /api/scans` — kick off a scan (connection_id required)
+- `GET    /api/scans/{id}` — get scan status + full results
+- `GET    /api/scans` — list scans for the default org
+- `GET    /api/health` — liveness check
 
 ### Database Layer (`app/db/`, `app/models/`, `alembic/`)
 PostgreSQL via SQLAlchemy async (asyncpg). Two Alembic migrations shipped:

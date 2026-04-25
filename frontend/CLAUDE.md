@@ -33,11 +33,13 @@ Backend runs on `http://localhost:8000` (env: `NEXT_PUBLIC_API_URL`).
 All endpoints are unauthenticated (single default org).
 
 Key shapes — see `lib/api.ts` for full types:
-- `GET  /api/health`
-- `POST /api/connections` + `GET /api/connections`
-- `POST /api/connections/{id}/verify` — body: `{ role_arn }` (changed from GET in Step K)
-- `GET  /api/connections/{id}/cloudformation` (YAML download)
-- `POST /api/scans` + `GET /api/scans` + `GET /api/scans/{id}`
+- `GET    /api/health`
+- `POST   /api/connections` + `GET /api/connections`
+- `GET    /api/connections/{id}` — returns `ConnectionDetail` (includes `role_arn`, `created_at`, embedded `scans[]`)
+- `DELETE /api/connections/{id}` — soft-delete, 204 No Content
+- `POST   /api/connections/{id}/verify` — body: `{ role_arn }`
+- `GET    /api/connections/{id}/cloudformation` (YAML download)
+- `POST   /api/scans` + `GET /api/scans` + `GET /api/scans/{id}`
 
 Scans are async: POST returns immediately, poll GET /api/scans/{id} every 5s
 until status is "complete" or "failed". `ScanDetailView` handles polling via
@@ -57,11 +59,12 @@ All pages are wired to the real API. Start both servers and the full flow works 
 - `app/scans/page.tsx` — Scan list with useQuery + ScanTableSkeleton loading state
 - `app/scans/[id]/page.tsx` — Thin server wrapper; delegates to ScanDetailView
 - `app/connections/page.tsx` — Thin server wrapper; delegates to ConnectionsView
+- `app/connections/[id]/page.tsx` — Thin server wrapper; delegates to ConnectionDetailView
 
 ### Components
-- `components/layout/`: AppShell (sticky sidebar), Sidebar (with `aria-current`), PageHeader
+- `components/layout/`: AppShell (sticky sidebar), Sidebar (with `aria-current`), PageHeader (`breadcrumb` accepts `React.ReactNode`)
 - `components/scans/`: ScoreCard, GapsSection, GapsList, FindingsTable, ExportButton, ScanTable + ScanTableSkeleton, ScanDetailView (client, useQuery + polling)
-- `components/connections/`: ConnectionsView (self-fetching with useQuery + queryClient invalidation), ConnectionTable + ConnectionTableSkeleton, ConnectWizard (4-step modal, real API calls)
+- `components/connections/`: ConnectionsView, ConnectionTable (rows clickable → `/connections/[id]`), ConnectionDetailView (detail page with info card + scan history), ConnectWizard (4-step modal; `ResumeData.startAtStep` controls which step opens first)
 - `components/shared/EmptyState`: icon + title + description + optional CTA
 
 ### Accessibility

@@ -294,6 +294,67 @@ async def list_connections(db: AsyncSession = Depends(get_db)):
     ]
 
 
+@app.get("/api/connections/{connection_id}")
+async def get_connection(connection_id: str, db: AsyncSession = Depends(get_db)):
+    """Return a single connection with its scan history (cap 50, most recent first)."""
+    uid = _parse_uuid(connection_id)
+    connection = await db.scalar(
+        select(AWSConnection).where(
+            AWSConnection.id == uid, AWSConnection.not_deleted()
+        )
+    )
+    if not connection:
+        raise HTTPException(status_code=404, detail="Connection not found")
+
+    findings_sq = (
+        select(func.count(Finding.id))
+        .where(Finding.scan_id == Scan.id)
+        .correlate(Scan)
+        .scalar_subquery()
+    )
+    gaps_sq = (
+        select(func.count(Gap.id))
+        .where(Gap.scan_id == Scan.id)
+        .correlate(Scan)
+        .scalar_subquery()
+    )
+    result = await db.execute(
+        select(Scan, findings_sq.label("findings_count"), gaps_sq.label("gaps_count"))
+        .where(Scan.connection_id == uid, Scan.not_deleted())
+        .order_by(Scan.started_at.desc())
+        .limit(50)
+    )
+    scans = [
+        {
+            "scan_id": str(s.id),
+            "status": s.status,
+            "started_at": s.started_at.isoformat(),
+            "compliance_score": s.compliance_score,
+            "compliance_grade": s.compliance_grade,
+            "findings_count": fc,
+            "gaps_count": gc,
+            "duration_seconds": (
+                (s.completed_at - s.started_at).total_seconds()
+                if s.completed_at else None
+            ),
+        }
+        for s, fc, gc in result.all()
+    ]
+    return {
+        "connection_id": str(connection.id),
+        "name": connection.name,
+        "external_id": connection.external_id,
+        "region": connection.region,
+        "role_arn": connection.role_arn,
+        "status": _connection_status(connection),
+        "verified_at": connection.verified_at.isoformat() if connection.verified_at else None,
+        "last_scanned_at": connection.last_scanned_at.isoformat() if connection.last_scanned_at else None,
+        "created_at": connection.created_at.isoformat() if connection.created_at else None,
+        "launch_stack_url": _launch_stack_url(connection),
+        "scans": scans,
+    }
+
+
 def _connection_status(c: "AWSConnection") -> str:
     if c.role_arn is None:
         return "pending"

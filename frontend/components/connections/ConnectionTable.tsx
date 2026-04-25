@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { MoreHorizontal, PlayCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { Connection } from "@/lib/api";
@@ -45,6 +46,7 @@ export function ConnectionTable({
   onDelete,
   deletingId,
 }: Props) {
+  const router = useRouter();
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -86,7 +88,11 @@ export function ConnectionTable({
             const isMenuOpen = openMenuId === conn.connection_id;
 
             return (
-              <tr key={conn.connection_id} className="hover:bg-secondary/30 transition-colors">
+              <tr
+                key={conn.connection_id}
+                onClick={() => router.push(`/connections/${conn.connection_id}`)}
+                className="cursor-pointer hover:bg-secondary/30 transition-colors"
+              >
                 {/* Name */}
                 <td className="py-3 pl-5 pr-3">
                   <span className="text-xs font-medium text-foreground">
@@ -120,7 +126,7 @@ export function ConnectionTable({
                 <td className="py-3 pl-3 pr-5">
                   <div className="flex items-center justify-end gap-2">
                     <button
-                      onClick={() => onRunScan(conn.connection_id)}
+                      onClick={(e) => { e.stopPropagation(); onRunScan(conn.connection_id); }}
                       disabled={!canScan}
                       title={canScan ? "Run scan" : "Verify the connection first"}
                       className={cn(
@@ -137,11 +143,12 @@ export function ConnectionTable({
                     {/* Overflow menu */}
                     <div className="relative">
                       <button
-                        onClick={() =>
+                        onClick={(e) => {
+                          e.stopPropagation();
                           setOpenMenuId((id) =>
                             id === conn.connection_id ? null : conn.connection_id
-                          )
-                        }
+                          );
+                        }}
                         aria-label="More actions"
                         aria-expanded={isMenuOpen}
                         className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
@@ -152,10 +159,20 @@ export function ConnectionTable({
                       {isMenuOpen && (
                         <div className="absolute right-0 top-full z-20 mt-1 min-w-[140px] rounded-lg border border-border bg-card shadow-lg">
                           <div className="py-1">
-                            {/* TODO: add View details when /connections/{id} detail page exists */}
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setOpenMenuId(null);
+                                router.push(`/connections/${conn.connection_id}`);
+                              }}
+                              className="w-full px-3 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-secondary"
+                            >
+                              View details
+                            </button>
                             {conn.status === "pending" ? (
                               <button
-                                onClick={() => {
+                                onClick={(e) => {
+                                  e.stopPropagation();
                                   setOpenMenuId(null);
                                   onResumeSetup(conn);
                                 }}
@@ -165,7 +182,8 @@ export function ConnectionTable({
                               </button>
                             ) : (
                               <button
-                                onClick={() => {
+                                onClick={(e) => {
+                                  e.stopPropagation();
                                   setOpenMenuId(null);
                                   onReverify(conn);
                                 }}
@@ -176,7 +194,8 @@ export function ConnectionTable({
                             )}
                             <div className="my-1 border-t border-border" />
                             <button
-                              onClick={() => {
+                              onClick={(e) => {
+                                e.stopPropagation();
                                 setOpenMenuId(null);
                                 onDelete(conn.connection_id);
                               }}

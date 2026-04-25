@@ -14,7 +14,7 @@ vi.mock("@/lib/api", () => ({
   api: {
     scans: { list: vi.fn(), get: vi.fn(), start: vi.fn() },
     connections: {
-      list: vi.fn(), create: vi.fn(), verify: vi.fn(),
+      list: vi.fn(), create: vi.fn(), verify: vi.fn(), get: vi.fn(), delete: vi.fn(),
       cloudformationUrl: (id: string) => `http://localhost:8000/api/connections/${id}/cloudformation`,
     },
     health: vi.fn(),

@@ -323,6 +323,49 @@ class TestCloudFormationTemplate:
 
 
 # ---------------------------------------------------------------------------
+# GET /api/connections/{id}
+# ---------------------------------------------------------------------------
+class TestGetConnection:
+    async def test_get_returns_connection_fields(self, client):
+        create_resp = await client.post(
+            "/api/connections", json={"name": "Detail Test", "region": "us-east-1"}
+        )
+        connection_id = create_resp.json()["connection_id"]
+        response = await client.get(f"/api/connections/{connection_id}")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["connection_id"] == connection_id
+        assert data["name"] == "Detail Test"
+        assert data["region"] == "us-east-1"
+        assert data["status"] == "pending"
+        assert "role_arn" in data
+        assert "created_at" in data
+        assert "external_id" in data
+        assert "launch_stack_url" in data
+
+    async def test_get_returns_empty_scans_list(self, client):
+        create_resp = await client.post("/api/connections", json={})
+        connection_id = create_resp.json()["connection_id"]
+        response = await client.get(f"/api/connections/{connection_id}")
+        assert response.json()["scans"] == []
+
+    async def test_get_unknown_connection_returns_404(self, client):
+        response = await client.get(f"/api/connections/{uuid6.uuid7()}")
+        assert response.status_code == 404
+
+    async def test_get_invalid_id_returns_400(self, client):
+        response = await client.get("/api/connections/not-a-uuid")
+        assert response.status_code == 400
+
+    async def test_get_deleted_connection_returns_404(self, client):
+        create_resp = await client.post("/api/connections", json={})
+        connection_id = create_resp.json()["connection_id"]
+        await client.delete(f"/api/connections/{connection_id}")
+        response = await client.get(f"/api/connections/{connection_id}")
+        assert response.status_code == 404
+
+
+# ---------------------------------------------------------------------------
 # DELETE /api/connections/{id}
 # ---------------------------------------------------------------------------
 class TestDeleteConnection:

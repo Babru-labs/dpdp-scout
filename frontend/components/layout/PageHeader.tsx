@@ -1,6 +1,6 @@
 type Props = {
   title: string;
-  breadcrumb?: string;
+  breadcrumb?: React.ReactNode;
   actions?: React.ReactNode;
 };
 
