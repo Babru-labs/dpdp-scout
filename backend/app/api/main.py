@@ -60,7 +60,7 @@ Parameters:
     MinLength: 32
     Description: >
       Unique external ID for confused-deputy protection. Pre-filled by DPDP
-      Scout — do not change this value.
+      Scout -- do not change this value.
 
 Resources:
   DPDPScoutScannerRole:
@@ -146,10 +146,24 @@ def _launch_stack_url(connection: "AWSConnection") -> str | None:
 
 
 # ---------------------------------------------------------------------------
-# Lifespan — create default org once at startup
+# Lifespan — validate required env vars and create default org once at startup
 # ---------------------------------------------------------------------------
+def _require_env(name: str) -> str:
+    """Return the value of a required environment variable or raise clearly."""
+    value = os.getenv(name, "").strip()
+    if not value:
+        raise RuntimeError(
+            f"Required environment variable '{name}' is not set. "
+            f"Add it to your .env file and restart. "
+            f"See .env.example for details."
+        )
+    return value
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    app.state.aws_account_id = _require_env("DPDP_SCOUT_AWS_ACCOUNT_ID")
+
     async with get_session() as session:
         result = await session.execute(
             select(Organization).where(Organization.name == "default", Organization.not_deleted())
@@ -288,8 +302,7 @@ async def get_cloudformation_template(
     if not connection:
         raise HTTPException(status_code=404, detail="Connection not found")
 
-    account_id = os.getenv("DPDP_SCOUT_AWS_ACCOUNT_ID", "ACCOUNT_ID_NOT_CONFIGURED")
-    template = _CFN_TEMPLATE.replace("DPDP_SCOUT_ACCOUNT_ID", account_id)
+    template = _CFN_TEMPLATE.replace("DPDP_SCOUT_ACCOUNT_ID", app.state.aws_account_id)
     template = template.replace("DPDP_SCOUT_EXTERNAL_ID", connection.external_id)
     filename = f"dpdp-scout-connection-{connection.id}.yaml"
     return Response(

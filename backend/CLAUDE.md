@@ -65,4 +65,15 @@ Four FastAPI endpoints. Scans are kicked off via `POST /api/scans`, run in a `Ba
 
 ## Environment
 
-Copy `.env.example` → `.env`. For local dev, only `LOG_LEVEL` is required; AWS credentials come from the standard boto3 credential chain (env vars, `~/.aws/credentials`, instance profile). `DATABASE_URL` is unused until Week 2 persistence is added.
+Copy `.env.example` → `.env`. Required variables:
+
+| Variable | Required | Purpose |
+|---|---|---|
+| `DATABASE_URL` | Yes | Postgres connection string for the app |
+| `TEST_DATABASE_URL` | Yes (tests) | Separate test DB — wiped between runs |
+| `DPDP_SCOUT_AWS_ACCOUNT_ID` | **Yes** | Your AWS account ID. Embedded in the CloudFormation trust policy so the scanner role the customer deploys trusts YOUR account. The server refuses to start without this. For local dev use your sandbox account ID. |
+| `AWS_DEFAULT_REGION` | No | Defaults to `ap-south-1` (Mumbai) |
+| `DPDP_SCOUT_CFN_TEMPLATE_S3_URL` | No | S3 URL of the public CFN template — enables the Launch Stack URL in the connection response |
+| `LOG_LEVEL` | No | Defaults to `INFO` |
+
+AWS credentials for scanning come from the standard boto3 chain (env vars, `~/.aws/credentials`, instance profile) — never stored in the app.

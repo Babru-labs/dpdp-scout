@@ -235,6 +235,17 @@ class TestCloudFormationTemplate:
         response, _, _ = await self._create_and_fetch(client)
         assert "DPDP_SCOUT_EXTERNAL_ID" not in response.text
         assert "DPDP_SCOUT_ACCOUNT_ID" not in response.text
+        assert "ACCOUNT_ID_NOT_CONFIGURED" not in response.text
+
+    async def test_template_contains_account_id(self, client):
+        """The trust policy must embed the real account ID, not a placeholder (BUG-001)."""
+        from app.api.main import app as fastapi_app
+        fastapi_app.state.aws_account_id = "999888777666"
+        try:
+            response, _, _ = await self._create_and_fetch(client)
+            assert "999888777666" in response.text
+        finally:
+            fastapi_app.state.aws_account_id = "123456789012"  # restore test default
 
     async def test_cloudformation_unknown_connection_returns_404(self, client):
         response = await client.get(f"/api/connections/{uuid6.uuid7()}/cloudformation")

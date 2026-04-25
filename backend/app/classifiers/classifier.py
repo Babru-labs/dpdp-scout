@@ -29,6 +29,7 @@ class ClassificationResult:
 
     @property
     def match_rate(self) -> float:
+        # sample_matches counts distinct values that triggered this entity (never > sample_size)
         return self.sample_matches / self.sample_size if self.sample_size else 0.0
 
     @property
@@ -84,13 +85,15 @@ class PIIClassifier:
         if not samples:
             return None
 
-        entity_counts = Counter()
-        entity_confidences = {}
+        # Track which sample indices matched each entity type.
+        # Using sets ensures one value can only increment the count once per entity,
+        # so sample_matches <= sample_size and match_rate stays in [0, 1].
+        entity_matched: dict[str, set] = {}
+        entity_confidences: dict[str, float] = {}
 
-        for value in samples:
-            if not value or not isinstance(value, str):
-                continue
+        valid_samples = [s for s in samples if s and isinstance(s, str)]
 
+        for idx, value in enumerate(valid_samples):
             # Inject column name as context — massively improves accuracy.
             # e.g., values "1234-5678-9123" in column "aadhaar_num" are more
             # confidently Aadhaar than the same values in column "random_id".
@@ -103,17 +106,18 @@ class PIIClassifier:
             )
 
             for r in results:
-                entity_counts[r.entity_type] += 1
-                # Track highest confidence seen for this entity
+                entity_matched.setdefault(r.entity_type, set()).add(idx)
                 entity_confidences[r.entity_type] = max(
-                    entity_confidences.get(r.entity_type, 0),
+                    entity_confidences.get(r.entity_type, 0.0),
                     r.score,
                 )
 
-        if not entity_counts:
+        if not entity_matched:
             return None
 
-        # Dominant entity = most frequent match in the sample
+        entity_counts = Counter({k: len(v) for k, v in entity_matched.items()})
+
+        # Dominant entity = most values in the sample that triggered it
         dominant_entity, matches = entity_counts.most_common(1)[0]
 
         return ClassificationResult(
@@ -121,7 +125,7 @@ class PIIClassifier:
             confidence=entity_confidences[dominant_entity],
             sensitivity=DPDP_ENTITY_SENSITIVITY.get(dominant_entity, "LOW"),
             sample_matches=matches,
-            sample_size=len([s for s in samples if s]),
+            sample_size=len(valid_samples),
         )
 
     def classify_column_name(self, column_name: str) -> Optional[str]:
