@@ -29,6 +29,7 @@ function CopyButton({ text }: { text: string }) {
   return (
     <button
       onClick={handleCopy}
+      aria-label={copied ? "Copied" : "Copy to clipboard"}
       title="Copy to clipboard"
       className="ml-2 shrink-0 text-muted-foreground transition-colors hover:text-foreground"
     >

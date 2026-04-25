@@ -142,6 +142,8 @@ export function ConnectionTable({
                             id === conn.connection_id ? null : conn.connection_id
                           )
                         }
+                        aria-label="More actions"
+                        aria-expanded={isMenuOpen}
                         className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
                       >
                         <MoreHorizontal className="h-4 w-4" />
@@ -199,6 +201,38 @@ export function ConnectionTable({
               </tr>
             );
           })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export function ConnectionTableSkeleton() {
+  return (
+    <div className="rounded-lg border border-border bg-card">
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b border-border">
+            {["w-[30%]", "w-[16%]", "w-[14%]", "w-[16%]", "w-[24%]"].map((w, i) => (
+              <th key={i} className={cn("py-2.5 px-3", i === 0 && "pl-5", i === 4 && "pr-5", w)}>
+                <div className="h-2.5 rounded bg-secondary animate-pulse" />
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-border">
+          {Array.from({ length: 3 }).map((_, i) => (
+            <tr key={i}>
+              {[55, 35, 25, 20, 40].map((w, j) => (
+                <td key={j} className={cn("py-3 px-3", j === 0 && "pl-5", j === 4 && "pr-5")}>
+                  <div
+                    className="h-3 rounded bg-secondary animate-pulse"
+                    style={{ width: `${w}%`, animationDelay: `${i * 80 + j * 25}ms` }}
+                  />
+                </td>
+              ))}
+            </tr>
+          ))}
         </tbody>
       </table>
     </div>

@@ -1,20 +1,34 @@
+"use client";
+
 import Link from "next/link";
 import { Activity } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/layout/PageHeader";
-import { ScanTable } from "@/components/scans/ScanTable";
+import { ScanTable, ScanTableSkeleton } from "@/components/scans/ScanTable";
 import { EmptyState } from "@/components/shared/EmptyState";
-import { DEMO_SCAN_LIST } from "@/lib/fixtures";
+import { api } from "@/lib/api";
 
 export default function ScansPage() {
-  const scans = DEMO_SCAN_LIST;
+  const { data: scans, isLoading, isError } = useQuery({
+    queryKey: ["scans"],
+    queryFn: api.scans.list,
+  });
 
   return (
     <AppShell>
       <PageHeader title="Scans" />
       <main className="flex-1">
         <div className="mx-auto max-w-5xl px-8 py-8">
-          {scans.length === 0 ? (
+          {isLoading ? (
+            <ScanTableSkeleton />
+          ) : isError ? (
+            <EmptyState
+              icon={Activity}
+              title="Failed to load scans"
+              description="Could not reach the backend. Make sure the server is running on port 8000."
+            />
+          ) : !scans || scans.length === 0 ? (
             <EmptyState
               icon={Activity}
               title="No scans yet"
