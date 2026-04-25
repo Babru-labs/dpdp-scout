@@ -162,7 +162,7 @@ class DPDPRulesEngine:
         stores = sorted({f.data_store.display_name for f in aadhaar_findings})
         return [DPDPGap(
             rule_id="DPDP-AADHAAR-01",
-            title="Aadhaar data detected — UIDAI-specific safeguards required",
+            title="Aadhaar data detected -- UIDAI-specific safeguards required",
             description=(
                 f"Aadhaar numbers were found in {len(stores)} data stores. In addition to "
                 "DPDP Section 8(4) obligations, Aadhaar processing is regulated by the "
@@ -212,7 +212,7 @@ class DPDPRulesEngine:
 
         return [DPDPGap(
             rule_id="DPDP-006-01",
-            title="Personal data in untagged stores — purpose limitation risk",
+            title="Personal data in untagged stores -- purpose limitation risk",
             description=(
                 f"{len(orphans)} data stores contain personal data but have no tags "
                 "indicating business purpose, owner, or data classification. DPDP Section 6 "
@@ -254,7 +254,7 @@ class DPDPRulesEngine:
         stores = sorted({f.data_store.display_name for f in non_indian})
         return [DPDPGap(
             rule_id="DPDP-016-01",
-            title="Personal data stored outside India — review cross-border basis",
+            title="Personal data stored outside India -- review cross-border basis",
             description=(
                 f"{len(stores)} data stores with personal data are in non-Indian AWS regions: "
                 f"{', '.join(regions_used)}. Under DPDP Section 16 read with Rule 14 (2025), "

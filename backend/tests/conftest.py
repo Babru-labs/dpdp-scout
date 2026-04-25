@@ -150,6 +150,9 @@ async def client(setup_database):
             await s.commit()
         app.state.default_org_id = org.id
 
+    # Provide a test account ID so the CFN template endpoint works without a real env var
+    app.state.aws_account_id = os.environ.get("DPDP_SCOUT_AWS_ACCOUNT_ID", "123456789012")
+
     # Override the FastAPI get_db dependency for route handlers
     async def override_get_db():
         async with Session() as s:
