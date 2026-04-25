@@ -53,7 +53,7 @@ Detection threshold: ≥30% match rate AND ≥50% confidence.
 Seven DPDP Act rules (R1–R6 + scoring), each mapping to a specific section of the Act. Severity: CRITICAL (−25 pts), HIGH (−10), MEDIUM (−3), LOW (−1). Score starts at 100; grade is A–F. R2 (public store + PII) is the only CRITICAL rule.
 
 ### API Layer (`app/api/main.py`)
-Eight FastAPI endpoints (v0.3.0). Scans are kicked off via `POST /api/scans`, run in a `BackgroundTask`, and polled via `GET /api/scans/{scan_id}`. All state is persisted to Postgres. The Pydantic request/response models live in the same file.
+Nine FastAPI endpoints (v0.4.0). Scans are kicked off via `POST /api/scans`, run in a `BackgroundTask`, and polled via `GET /api/scans/{scan_id}`. All state is persisted to Postgres. The Pydantic request/response models live in the same file.
 
 Endpoints:
 - `POST   /api/connections` — register a cross-account IAM role; returns external_id + CFN template URL
@@ -65,7 +65,14 @@ Endpoints:
 - `POST   /api/scans` — kick off a scan (connection_id required)
 - `GET    /api/scans/{id}` — get scan status + full results
 - `GET    /api/scans` — list scans for the default org
+- `GET    /api/scans/{id}/pdf` — generate + stream PDF compliance report (completed scans only); returns `application/pdf` with `Content-Disposition: attachment`
 - `GET    /api/health` — liveness check
+
+### PDF Report Generation (`app/reports/`)
+- `scan_report.py`: `generate_scan_pdf(scan: dict) -> bytes` — renders Jinja2 template → xhtml2pdf (ReportLab-based, pure Python)
+- `templates/scan_report.html`: Cover page (score block, stats grid, metadata), Compliance Gaps section, PII Findings section, per-page footer via xhtml2pdf `@frame`
+- **xhtml2pdf CSS constraints**: No `em` units (crashes `int()` in ReportLab) — use `pt`. No `display:inline-block`. No `float:right` inside tables. No spacer `<td>` that inherits `padding` wider than the cell's explicit width (causes negative `availWidth`). Stick to `pt`/`cm` units and simple table layouts.
+- PDF generation is offloaded to a thread via `asyncio.to_thread()` (same pattern as scan orchestrator) to keep the FastAPI event loop unblocked.
 
 ### Database Layer (`app/db/`, `app/models/`, `alembic/`)
 PostgreSQL via SQLAlchemy async (asyncpg). Two Alembic migrations shipped:

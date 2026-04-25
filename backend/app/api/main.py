@@ -37,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.compliance.orchestrator import ScanOrchestrator, ScanReport
+from app.reports.scan_report import generate_scan_pdf
 from app.db.session import async_session_factory, get_db, get_session
 from app.models import AWSConnection, Gap, Organization, Scan, ScannedDataStore, Finding
 from app.scanners.aws_scanner import AWSScanner, verify_role_assumption
@@ -503,6 +504,48 @@ async def get_scan(scan_id: str, db: AsyncSession = Depends(get_db)):
     if scan.status == "failed":
         return {"scan_id": scan_id, "status": "failed", "errors": scan.errors}
     return _serialize_scan(scan)
+
+
+@app.get("/api/scans/{scan_id}/pdf")
+async def export_scan_pdf(scan_id: str, db: AsyncSession = Depends(get_db)):
+    """Return a branded PDF compliance report for a completed scan."""
+    uid = _parse_uuid(scan_id)
+    scan = await db.scalar(
+        select(Scan)
+        .options(
+            selectinload(Scan.findings).selectinload(Finding.data_store),
+            selectinload(Scan.gaps),
+            selectinload(Scan.data_stores),
+            selectinload(Scan.connection),
+        )
+        .where(Scan.id == uid, Scan.not_deleted())
+    )
+    if not scan:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    if scan.status != "complete":
+        raise HTTPException(
+            status_code=400,
+            detail=f"PDF export is only available for completed scans (current status: {scan.status})",
+        )
+
+    scan_data = _serialize_scan(scan)
+    scan_data["connection_name"] = scan.connection.name if scan.connection else None
+    scan_data["connection_region"] = scan.connection.region if scan.connection else None
+
+    try:
+        pdf_bytes = await asyncio.to_thread(generate_scan_pdf, scan_data)
+    except Exception as e:
+        logger.error("pdf.generation_failed scan_id=%s error=%s", scan_id, e)
+        raise HTTPException(status_code=500, detail="PDF generation failed — check server logs")
+
+    date_str = scan.started_at.strftime("%Y-%m-%d")
+    short_id = str(scan.id)[:8]
+    filename = f"dpdp-scan-{short_id}-{date_str}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @app.get("/api/scans")
