@@ -17,6 +17,8 @@ export function ConnectionsView() {
   const queryClient = useQueryClient();
   const [isWizardOpen, setIsWizardOpen] = useState(false);
   const [resumeData, setResumeData] = useState<ResumeData | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const { data: connections, isLoading, isError } = useQuery({
     queryKey: ["connections"],
@@ -57,6 +59,33 @@ export function ConnectionsView() {
     setIsWizardOpen(true);
   }
 
+  function handleReverify(conn: Connection) {
+    setResumeData({
+      connectionId: conn.connection_id,
+      externalId: conn.external_id,
+      name: conn.name ?? "",
+      region: conn.region,
+      launchStackUrl: conn.launch_stack_url,
+      cloudformationUrl: `/api/connections/${conn.connection_id}/cloudformation`,
+      startAtStep: 3,
+    });
+    setIsWizardOpen(true);
+  }
+
+  async function handleDelete(connectionId: string) {
+    if (!window.confirm("Delete this connection? This cannot be undone.")) return;
+    setDeletingId(connectionId);
+    setDeleteError(null);
+    try {
+      await api.connections.delete(connectionId);
+      queryClient.invalidateQueries({ queryKey: ["connections"] });
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : "Failed to delete connection.");
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
   const addButton = (
     <button
       onClick={openFreshWizard}
@@ -91,18 +120,21 @@ export function ConnectionsView() {
       />
     );
     return (
-      <ConnectionTable
-        connections={connections}
-        onRunScan={handleRunScan}
-        onResumeSetup={handleResumeSetup}
-        onViewDetails={(id) => console.log("View details:", id)}
-        onReverify={(id) => console.log("Re-verify:", id)}
-        onDelete={(id) => {
-          if (window.confirm("Delete this connection? This cannot be undone.")) {
-            console.log("Delete:", id);
-          }
-        }}
-      />
+      <>
+        {deleteError && (
+          <p className="mb-4 rounded border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+            {deleteError}
+          </p>
+        )}
+        <ConnectionTable
+          connections={connections}
+          onRunScan={handleRunScan}
+          onResumeSetup={handleResumeSetup}
+          onReverify={handleReverify}
+          onDelete={handleDelete}
+          deletingId={deletingId}
+        />
+      </>
     );
   }
 

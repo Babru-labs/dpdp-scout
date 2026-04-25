@@ -332,6 +332,25 @@ async def verify_connection(
         )
 
 
+@app.delete("/api/connections/{connection_id}", status_code=204)
+async def delete_connection(
+    connection_id: str,
+    db: AsyncSession = Depends(get_db),
+):
+    """Soft-delete a connection. Scan history is preserved."""
+    uid = _parse_uuid(connection_id)
+    connection = await db.scalar(
+        select(AWSConnection).where(
+            AWSConnection.id == uid, AWSConnection.not_deleted()
+        )
+    )
+    if not connection:
+        raise HTTPException(status_code=404, detail="Connection not found")
+    connection.deleted_at = datetime.utcnow()
+    await db.commit()
+    return Response(status_code=204)
+
+
 @app.get("/api/connections/{connection_id}/cloudformation")
 async def get_cloudformation_template(
     connection_id: str,

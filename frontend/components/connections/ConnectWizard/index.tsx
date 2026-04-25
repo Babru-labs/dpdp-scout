@@ -26,6 +26,7 @@ export type ResumeData = {
   region: string;
   launchStackUrl: string | null;
   cloudformationUrl: string;
+  startAtStep?: WizardStep;
 };
 
 type Props = {
@@ -35,7 +36,7 @@ type Props = {
 };
 
 export function ConnectWizard({ resumeConnection, onClose, onScanStarted }: Props) {
-  const [step, setStep] = useState<WizardStep>(resumeConnection ? 2 : 1);
+  const [step, setStep] = useState<WizardStep>(resumeConnection?.startAtStep ?? (resumeConnection ? 2 : 1));
   const [wizardData, setWizardData] = useState<WizardData>({
     name: resumeConnection?.name ?? "",
     region: resumeConnection?.region ?? "ap-south-1",
