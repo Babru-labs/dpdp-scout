@@ -1,0 +1,73 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  DPDP Scout scanner role. Creates a read-only cross-account IAM role that
+  allows DPDP Scout to discover and classify personal data in your S3 buckets,
+  RDS instances, and DynamoDB tables for DPDP Act 2023 compliance reporting.
+  All permissions are read-only; no data is modified or deleted.
+
+Parameters:
+  ExternalId:
+    Type: String
+    MinLength: 32
+    Description: >
+      Unique external ID for confused-deputy protection. Pre-filled by DPDP
+      Scout -- do not change this value.
+
+Resources:
+  DPDPScoutScannerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: DPDPScoutScanner
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: "arn:aws:iam::522294739874:root"
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                sts:ExternalId: !Ref ExternalId
+      Tags:
+        - Key: ManagedBy
+          Value: DPDPScout
+        - Key: CreatedBy
+          Value: CloudFormation
+      Policies:
+        - PolicyName: DPDPScoutReadOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: S3Discovery
+                Effect: Allow
+                Action:
+                  - s3:ListAllMyBuckets
+                  - s3:GetBucketLocation
+                  - s3:GetEncryptionConfiguration
+                  - s3:GetBucketPublicAccessBlock
+                  - s3:ListBucket
+                  - s3:GetObject
+                Resource: "*"
+              - Sid: RDSDiscovery
+                Effect: Allow
+                Action:
+                  - rds:DescribeDBInstances
+                Resource: "*"
+              - Sid: DynamoDBDiscovery
+                Effect: Allow
+                Action:
+                  - dynamodb:ListTables
+                  - dynamodb:DescribeTable
+                  - dynamodb:Scan
+                Resource: "*"
+              - Sid: STSVerify
+                Effect: Allow
+                Action:
+                  - sts:GetCallerIdentity
+                Resource: "*"
+
+Outputs:
+  RoleArn:
+    Description: >
+      Paste this Role ARN into DPDP Scout to complete setup, then click Verify.
+    Value: !GetAtt DPDPScoutScannerRole.Arn

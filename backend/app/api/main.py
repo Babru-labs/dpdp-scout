@@ -22,6 +22,10 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from urllib.parse import quote
 
+from dotenv import load_dotenv
+
+load_dotenv(override=True)
+
 import uuid6
 from botocore.exceptions import ClientError
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
