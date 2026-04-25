@@ -38,6 +38,12 @@ from app.models import AWSConnection, Gap, Organization, Scan, ScannedDataStore,
 from app.scanners.aws_scanner import AWSScanner, verify_role_assumption
 
 logger = logging.getLogger(__name__)
+# Uvicorn's LOGGING_CONFIG leaves the root logger without handlers, so
+# application loggers at INFO level go nowhere. Attach one directly.
+_log_handler = logging.StreamHandler()
+_log_handler.setFormatter(logging.Formatter("%(levelname)s:     %(name)s: %(message)s"))
+logger.addHandler(_log_handler)
+logger.setLevel(logging.INFO)
 
 # ---------------------------------------------------------------------------
 # CloudFormation template
