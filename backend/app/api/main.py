@@ -11,9 +11,12 @@ Endpoints:
   GET  /api/scans                    — list all scans (dashboard)
   GET  /api/health
 """
+import asyncio
+import logging
 import os
 import re
 import secrets
+import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -34,6 +37,7 @@ from app.db.session import async_session_factory, get_db, get_session
 from app.models import AWSConnection, Gap, Organization, Scan, ScannedDataStore, Finding
 from app.scanners.aws_scanner import AWSScanner, verify_role_assumption
 
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # CloudFormation template
@@ -460,11 +464,14 @@ async def list_scans(db: AsyncSession = Depends(get_db)):
 # Background task
 # ---------------------------------------------------------------------------
 async def _run_scan_task(scan_id: uuid.UUID, connection_id: uuid.UUID, sample_size: int):
+    t0 = time.monotonic()
+    logger.info("scan.start scan_id=%s connection_id=%s sample_size=%d", scan_id, connection_id, sample_size)
     async with get_session() as session:
         try:
             connection = await session.get(AWSConnection, connection_id)
             if not connection:
                 raise ValueError(f"Connection {connection_id} not found")
+            logger.info("scan.connection_loaded scan_id=%s role_arn=%s region=%s", scan_id, connection.role_arn, connection.region)
 
             scanner = AWSScanner.from_connection(
                 role_arn=connection.role_arn,
@@ -472,14 +479,27 @@ async def _run_scan_task(scan_id: uuid.UUID, connection_id: uuid.UUID, sample_si
                 region=connection.region,
             )
             orchestrator = ScanOrchestrator(sample_size=sample_size)
-            report = orchestrator.run_scan(scanner, scan_id=str(scan_id))
+
+            logger.info("scan.orchestrator_start scan_id=%s", scan_id)
+            t_scan = time.monotonic()
+            report = await asyncio.to_thread(orchestrator.run_scan, scanner, str(scan_id))
+            logger.info(
+                "scan.orchestrator_done scan_id=%s elapsed=%.1fs stores=%d findings=%d gaps=%d score=%s",
+                scan_id, time.monotonic() - t_scan,
+                report.data_stores_scanned, len(report.findings), len(report.gaps),
+                report.compliance_score.score if report.compliance_score else None,
+            )
+
+            logger.info("scan.persist_start scan_id=%s", scan_id)
             await _persist_report(session, scan_id, report)
 
             connection.last_scanned_at = datetime.utcnow()
             await session.commit()
+            logger.info("scan.complete scan_id=%s total_elapsed=%.1fs", scan_id, time.monotonic() - t0)
         except Exception:
             import traceback
             traceback.print_exc()
+            logger.error("scan.failed scan_id=%s elapsed=%.1fs", scan_id, time.monotonic() - t0)
             scan = await session.get(Scan, scan_id)
             if scan:
                 scan.status = "failed"

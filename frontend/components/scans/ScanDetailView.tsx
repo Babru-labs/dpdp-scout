@@ -20,7 +20,7 @@ export function ScanDetailView({ scanId }: Props) {
     queryFn: () => api.scans.get(scanId),
     refetchInterval: (query) => {
       const data = query.state.data;
-      return data?.status === "running" ? 5000 : false;
+      return data?.status === "running" ? 2000 : false;
     },
   });
 
@@ -106,6 +106,7 @@ function ScanRunningState() {
 function ScanDetailSkeleton() {
   return (
     <div className="space-y-8">
+      {/* ScoreCard skeleton */}
       <div className="rounded-lg border border-border bg-card px-10 py-12 space-y-6">
         <div className="h-28 w-32 rounded bg-secondary animate-pulse" />
         <div className="h-3 w-24 rounded bg-secondary animate-pulse" />
@@ -114,11 +115,33 @@ function ScanDetailSkeleton() {
           <div className="h-3 w-full max-w-lg rounded bg-secondary animate-pulse" />
           <div className="h-3 w-3/4 max-w-md rounded bg-secondary animate-pulse" />
         </div>
+        <div className="border-t border-border" />
+        {/* Metadata row */}
+        <div className="flex items-center gap-6">
+          {Array.from({ length: 5 }).map((_, i) => (
+            <div key={i} className="h-3 w-20 rounded bg-secondary animate-pulse"
+              style={{ animationDelay: `${i * 40}ms` }} />
+          ))}
+        </div>
       </div>
+      {/* Gaps skeleton */}
       <div className="space-y-3">
         {Array.from({ length: 3 }).map((_, i) => (
           <div key={i} className="h-14 rounded-lg border border-border bg-card animate-pulse"
             style={{ animationDelay: `${i * 60}ms` }} />
+        ))}
+      </div>
+      {/* FindingsTable skeleton */}
+      <div className="rounded-lg border border-border overflow-hidden">
+        <div className="h-10 bg-secondary/50 animate-pulse" />
+        {Array.from({ length: 5 }).map((_, i) => (
+          <div key={i} className="flex items-center gap-4 border-t border-border px-4 py-3"
+            style={{ animationDelay: `${i * 40}ms` }}>
+            <div className="h-3 w-32 rounded bg-secondary animate-pulse" />
+            <div className="h-3 w-20 rounded bg-secondary animate-pulse" />
+            <div className="h-3 w-24 rounded bg-secondary animate-pulse" />
+            <div className="h-3 w-16 rounded bg-secondary animate-pulse" />
+          </div>
         ))}
       </div>
     </div>
