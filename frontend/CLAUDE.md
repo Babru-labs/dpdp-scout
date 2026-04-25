@@ -54,6 +54,17 @@ until status is "complete" or "failed".
 
 ## What's Built
 
-- Foundation: Next.js scaffold, shadcn init, React Query, Lucide
-- `lib/api.ts`: typed API client
-- No pages built yet
+- Foundation: Next.js scaffold, shadcn/ui 4.4.x, React Query, Lucide
+- `lib/api.ts`: typed API client for all 8 backend endpoints
+- `lib/fixtures.ts`: hardcoded smoke test scan (score=77/B) — replace with API call in next step
+- `app/scans/[id]/page.tsx`: full scan detail page (ScoreCard + GapsList + FindingsTable)
+- `app/scans/page.tsx`: stub (scan list — step J)
+- `components/layout/`: AppShell (sticky sidebar), Sidebar, PageHeader
+- `components/scans/`: ScoreCard, GapsSection, GapsList, FindingsTable, ExportButton
+- `components/shared/EmptyState`: reusable zero-data state with icon + CTA
+
+## Not Yet Built
+
+- `/scans` list page (step J)
+- `/connections` page + ConnectWizard (step K)
+- API wiring (replace fixtures with real React Query hooks)
