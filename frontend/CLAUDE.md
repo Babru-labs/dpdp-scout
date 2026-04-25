@@ -81,12 +81,13 @@ All pages are wired to the real API. Start both servers and the full flow works 
 - `scan-detail.test.tsx` — ScanDetailView: complete, running states, all 3 sections
 - `connections.test.tsx` — ConnectionsView renders, rows, empty state
 - `connect-wizard.test.tsx` — step transitions, validation, confirm dialog, resume flow
+- `connection-detail.test.tsx` — ConnectionDetailView: info card, scan history, empty state, row navigation, delete (confirmed/cancelled), re-verify wizard open, error state (10 tests)
 
 ## End-to-end demo flow
 
 ```bash
-# 1. Backend (in /dpdp-scout directory)
-uvicorn app.main:app --reload
+# 1. Backend (from backend/ directory)
+uvicorn app.api.main:app --reload --port 8000
 
 # 2. Frontend
 npm run dev

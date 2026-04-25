@@ -1,6 +1,6 @@
-# CLAUDE.md
+# CLAUDE.md — DPDP Scout Backend
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+_See [/CLAUDE.md](/CLAUDE.md) for product context, roadmap, and business decisions._
 
 ## Platform Notes
 
@@ -11,6 +11,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 ```bash
+# Start Postgres (Docker)
+docker compose up -d db
+
+# Apply migrations (first time, or after pulling new migrations)
+alembic upgrade head
+
 # Install dependencies
 pip install -r requirements.txt
 python -m spacy download en_core_web_sm
@@ -34,7 +40,7 @@ black .
 
 ## Architecture
 
-**DPDP Scout** is a compliance scanner that discovers personal data in AWS, classifies Indian PII, and maps findings to DPDP Act violations. The pipeline flows through three layers:
+The scan pipeline flows through three layers:
 
 ### Scan Pipeline (`app/compliance/orchestrator.py`)
 Five-step workflow: discover data stores → sample fields → classify PII → evaluate DPDP rules → score and return `ScanReport`. The orchestrator is the central coordinator; it calls the scanner, classifier, and rules engine in sequence.
@@ -112,7 +118,7 @@ Verified performance (20 PII rows, S3 + DynamoDB, ap-south-1):
 - **No auth**: all endpoints are unauthenticated (single default org).
 - **RDS sampling is metadata-only**: actual table-row sampling is not implemented.
 - **No Parquet/Avro parsing** for S3 objects — only structured text/CSV.
-- Production deployment needs Celery/Arq replacing `BackgroundTasks`.
+- **BackgroundTasks, not Celery**: scans run in `asyncio.to_thread()` via FastAPI BackgroundTasks. Production should migrate to Celery/Arq; do not add Redis to dev.
 
 ## Environment
 
