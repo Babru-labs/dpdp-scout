@@ -22,6 +22,7 @@ from urllib.parse import quote
 import uuid6
 from botocore.exceptions import ClientError
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
@@ -182,6 +183,14 @@ app = FastAPI(
     description="DPDP Act compliance scanning for Indian tech companies.",
     version="0.3.0",
     lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 

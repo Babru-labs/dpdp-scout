@@ -53,12 +53,32 @@ Detection threshold: ≥30% match rate AND ≥50% confidence.
 Seven DPDP Act rules (R1–R6 + scoring), each mapping to a specific section of the Act. Severity: CRITICAL (−25 pts), HIGH (−10), MEDIUM (−3), LOW (−1). Score starts at 100; grade is A–F. R2 (public store + PII) is the only CRITICAL rule.
 
 ### API Layer (`app/api/main.py`)
-Four FastAPI endpoints. Scans are kicked off via `POST /api/scans`, run in a `BackgroundTask`, and polled via `GET /api/scans/{scan_id}`. State is stored in an in-memory dict — **no persistence yet**. The Pydantic request/response models live in the same file.
+Eight FastAPI endpoints (v0.3.0). Scans are kicked off via `POST /api/scans`, run in a `BackgroundTask`, and polled via `GET /api/scans/{scan_id}`. All state is persisted to Postgres. The Pydantic request/response models live in the same file.
+
+Endpoints:
+- `POST /api/connections` — register a cross-account IAM role; returns external_id + CFN template URL
+- `GET  /api/connections` — list connections for the default org
+- `GET  /api/connections/{id}/verify` — test AssumeRole + GetCallerIdentity
+- `GET  /api/connections/{id}/cloudformation` — serve the CFN YAML template
+- `POST /api/scans` — kick off a scan (connection_id required)
+- `GET  /api/scans/{id}` — get scan status + full results
+- `GET  /api/scans` — list scans for the default org
+- `GET  /api/health` — liveness check
+
+### Database Layer (`app/db/`, `app/models/`, `alembic/`)
+PostgreSQL via SQLAlchemy async (asyncpg). Two Alembic migrations shipped:
+- `0001_initial_schema` — organizations, scans, findings, gaps, scanned_data_stores
+- `0002_aws_connections` — aws_connections table, scan.connection_id FK
+
+Lifespan hook creates a `"default"` organization row on first startup (upsert-style). All scan data, findings, and gaps survive server restarts.
+
+### AWS Connection Flow
+Customers deploy a CloudFormation stack (served by `GET /api/connections/{id}/cloudformation`) that creates a cross-account IAM role with an external_id in the trust policy. Scans AssumeRole into that role; no customer credentials are ever stored.
 
 ## Current MVP Constraints
 
-- **No database**: scan results live in memory and are lost on restart. PostgreSQL + SQLAlchemy + Alembic are installed but not wired up.
-- **No auth**: all endpoints are unauthenticated.
+- **CORS**: configured for `http://localhost:3000` (frontend dev server). See `CORSMiddleware` block in `app/api/main.py`.
+- **No auth**: all endpoints are unauthenticated (single default org).
 - **RDS sampling is metadata-only**: actual table-row sampling is not implemented.
 - **No Parquet/Avro parsing** for S3 objects — only structured text/CSV.
 - Production deployment needs Celery/Arq replacing `BackgroundTasks`.
