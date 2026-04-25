@@ -320,3 +320,37 @@ class TestCloudFormationTemplate:
     async def test_cloudformation_unknown_connection_returns_404(self, client):
         response = await client.get(f"/api/connections/{uuid6.uuid7()}/cloudformation")
         assert response.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# DELETE /api/connections/{id}
+# ---------------------------------------------------------------------------
+class TestDeleteConnection:
+    async def test_delete_returns_204(self, client):
+        create_resp = await client.post("/api/connections", json={})
+        connection_id = create_resp.json()["connection_id"]
+        response = await client.delete(f"/api/connections/{connection_id}")
+        assert response.status_code == 204
+
+    async def test_delete_removes_from_list(self, client):
+        create_resp = await client.post("/api/connections", json={})
+        connection_id = create_resp.json()["connection_id"]
+        await client.delete(f"/api/connections/{connection_id}")
+        items = (await client.get("/api/connections")).json()
+        assert not any(c["connection_id"] == connection_id for c in items)
+
+    async def test_delete_unknown_returns_404(self, client):
+        response = await client.delete(f"/api/connections/{uuid6.uuid7()}")
+        assert response.status_code == 404
+
+    async def test_delete_invalid_id_returns_400(self, client):
+        response = await client.delete("/api/connections/not-a-uuid")
+        assert response.status_code == 400
+
+    async def test_double_delete_returns_404(self, client):
+        """Soft-delete: second delete of same ID returns 404, not 204."""
+        create_resp = await client.post("/api/connections", json={})
+        connection_id = create_resp.json()["connection_id"]
+        await client.delete(f"/api/connections/{connection_id}")
+        response = await client.delete(f"/api/connections/{connection_id}")
+        assert response.status_code == 404

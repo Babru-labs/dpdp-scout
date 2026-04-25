@@ -75,6 +75,28 @@ Lifespan hook creates a `"default"` organization row on first startup (upsert-st
 ### AWS Connection Flow
 Customers deploy a CloudFormation stack (served by `GET /api/connections/{id}/cloudformation`) that creates a cross-account IAM role with an external_id in the trust policy. Scans AssumeRole into that role; no customer credentials are ever stored.
 
+## Scan Pipeline — Async Architecture Note
+
+`ScanOrchestrator.run_scan()` is a **synchronous** method (boto3 + spaCy are blocking). The
+`_run_scan_task` background function wraps it in `asyncio.to_thread()` so the FastAPI event loop
+stays responsive while the scan runs in a thread pool thread. Without this, polling requests
+(`GET /api/scans/{id}`) would queue behind the scan and appear to "hang" for the scan's full
+duration.
+
+Structured lifecycle log lines emitted at INFO level:
+- `scan.start` — task entry, with connection_id and sample_size
+- `scan.connection_loaded` — role_arn and region confirmed
+- `scan.orchestrator_start` — about to call run_scan in thread pool
+- `scan.orchestrator_done` — run_scan returned; elapsed time, counts, score
+- `scan.persist_start` — about to write to DB
+- `scan.complete` — total wall-clock elapsed
+- `scan.failed` — on any exception
+
+Verified performance (20 PII rows, S3 + DynamoDB, ap-south-1):
+- `scan.orchestrator_done elapsed=8.1s` — boto3 discovery + spaCy NER
+- `scan.complete total_elapsed=11.0s` — includes DB persist
+- Frontend wall-clock (POST → status=complete in React Query): **~19s**
+
 ## Current MVP Constraints
 
 - **CORS**: configured for `http://localhost:3000` (frontend dev server). See `CORSMiddleware` block in `app/api/main.py`.

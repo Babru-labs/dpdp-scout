@@ -9,6 +9,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const body = await res.text();
     throw new Error(`${res.status} ${res.statusText}: ${body}`);
   }
+  if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
 }
 
@@ -137,6 +138,9 @@ export const api = {
         method: "POST",
         body: JSON.stringify(body),
       }),
+
+    delete: (id: string) =>
+      request<void>(`/api/connections/${id}`, { method: "DELETE" }),
 
     cloudformationUrl: (id: string) =>
       `${API_BASE}/api/connections/${id}/cloudformation`,

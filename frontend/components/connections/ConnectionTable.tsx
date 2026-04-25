@@ -32,18 +32,18 @@ type Props = {
   connections: Connection[];
   onRunScan: (connectionId: string) => void;
   onResumeSetup: (connection: Connection) => void;
-  onViewDetails: (connectionId: string) => void;
-  onReverify: (connectionId: string) => void;
+  onReverify: (connection: Connection) => void;
   onDelete: (connectionId: string) => void;
+  deletingId?: string | null;
 };
 
 export function ConnectionTable({
   connections,
   onRunScan,
   onResumeSetup,
-  onViewDetails,
   onReverify,
   onDelete,
+  deletingId,
 }: Props) {
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -152,15 +152,7 @@ export function ConnectionTable({
                       {isMenuOpen && (
                         <div className="absolute right-0 top-full z-20 mt-1 min-w-[140px] rounded-lg border border-border bg-card shadow-lg">
                           <div className="py-1">
-                            <button
-                              onClick={() => {
-                                setOpenMenuId(null);
-                                onViewDetails(conn.connection_id);
-                              }}
-                              className="w-full px-3 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-secondary"
-                            >
-                              View details
-                            </button>
+                            {/* TODO: add View details when /connections/{id} detail page exists */}
                             {conn.status === "pending" ? (
                               <button
                                 onClick={() => {
@@ -175,7 +167,7 @@ export function ConnectionTable({
                               <button
                                 onClick={() => {
                                   setOpenMenuId(null);
-                                  onReverify(conn.connection_id);
+                                  onReverify(conn);
                                 }}
                                 className="w-full px-3 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-secondary"
                               >
@@ -188,9 +180,10 @@ export function ConnectionTable({
                                 setOpenMenuId(null);
                                 onDelete(conn.connection_id);
                               }}
-                              className="w-full px-3 py-1.5 text-left text-xs text-destructive transition-colors hover:bg-destructive/5"
+                              disabled={deletingId === conn.connection_id}
+                              className="w-full px-3 py-1.5 text-left text-xs text-destructive transition-colors hover:bg-destructive/5 disabled:opacity-40"
                             >
-                              Delete
+                              {deletingId === conn.connection_id ? "Deleting…" : "Delete"}
                             </button>
                           </div>
                         </div>
