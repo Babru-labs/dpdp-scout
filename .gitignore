@@ -43,9 +43,12 @@ Thumbs.db
 # Alembic
 alembic/versions/*.pyc
 
-# Claude Code — ignore everything except the shared settings file
-.claude/*
+# Claude Code — ignore everything except the shared root settings file
+**/.claude/*
 !.claude/settings.json
+
+# Local artifacts (screenshots, smoke test reports)
+/assets/
 
 # Logs
 *.log
