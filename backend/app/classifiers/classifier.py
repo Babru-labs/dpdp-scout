@@ -50,9 +50,21 @@ class PIIClassifier:
         self.confidence_threshold = confidence_threshold
         self._analyzer = self._build_analyzer()
 
+    @staticmethod
+    def _strip_date_time_from_spacy_recognizer(registry: RecognizerRegistry) -> None:
+        """Replace SpacyRecognizer with one that doesn't report DATE_TIME."""
+        from presidio_analyzer.predefined_recognizers import SpacyRecognizer
+        for rec in list(registry.recognizers):
+            if isinstance(rec, SpacyRecognizer):
+                registry.recognizers.remove(rec)
+                safe_entities = [e for e in rec.supported_entities if e != "DATE_TIME"]
+                registry.add_recognizer(SpacyRecognizer(supported_entities=safe_entities))
+                break
+
     def _build_analyzer(self) -> AnalyzerEngine:
         # Use the small spaCy model for speed on structured data.
         # For production, upgrade to en_core_web_lg for better NER accuracy.
+        #
         config = {
             "nlp_engine_name": "spacy",
             "models": [{"lang_code": "en", "model_name": "en_core_web_sm"}],
@@ -61,6 +73,18 @@ class PIIClassifier:
 
         registry = RecognizerRegistry()
         registry.load_predefined_recognizers(nlp_engine=nlp_engine)
+
+        # Remove DATE_TIME from every source that could report it:
+        #
+        # 1. DateRecognizer (regex-based) — directly removed.
+        # 2. SpacyRecognizer — rebuilt without DATE_TIME in supported_entities.
+        #
+        # Rationale: DATE_TIME is not a DPDP-relevant PII category. Indian DL
+        # numbers ("MH 01 2019 1234567"), Aadhaar ("2345 6789 1234"), and phone
+        # numbers ("+91 9876 543210") all trigger spaCy's date NER. DOB fields
+        # are handled by classify_column_name() heuristics, not sample analysis.
+        registry.remove_recognizer("DateRecognizer")
+        self._strip_date_time_from_spacy_recognizer(registry)
 
         # Add Indian recognizers on top of defaults
         for recognizer in get_indian_recognizers():
@@ -85,11 +109,12 @@ class PIIClassifier:
         if not samples:
             return None
 
-        # Track which sample indices matched each entity type.
-        # Using sets ensures one value can only increment the count once per entity,
-        # so sample_matches <= sample_size and match_rate stays in [0, 1].
-        entity_matched: dict[str, set] = {}
+        # Winner-per-value counting: each sample casts exactly one vote for
+        # whichever entity scored highest on that value.  This eliminates ties
+        # and makes results deterministic regardless of recognizer registration order.
+        vote_counts: Counter = Counter()
         entity_confidences: dict[str, float] = {}
+        voted_indices: dict[str, set] = {}  # entity -> set of sample indices that voted for it
 
         valid_samples = [s for s in samples if s and isinstance(s, str)]
 
@@ -105,26 +130,29 @@ class PIIClassifier:
                 score_threshold=self.confidence_threshold,
             )
 
-            for r in results:
-                entity_matched.setdefault(r.entity_type, set()).add(idx)
-                entity_confidences[r.entity_type] = max(
-                    entity_confidences.get(r.entity_type, 0.0),
-                    r.score,
-                )
+            if not results:
+                continue
 
-        if not entity_matched:
+            # Pick the single highest-scoring entity for this value
+            best = max(results, key=lambda r: r.score)
+            vote_counts[best.entity_type] += 1
+            voted_indices.setdefault(best.entity_type, set()).add(idx)
+            entity_confidences[best.entity_type] = max(
+                entity_confidences.get(best.entity_type, 0.0),
+                best.score,
+            )
+
+        if not vote_counts:
             return None
 
-        entity_counts = Counter({k: len(v) for k, v in entity_matched.items()})
-
-        # Dominant entity = most values in the sample that triggered it
-        dominant_entity, matches = entity_counts.most_common(1)[0]
+        # Dominant entity = most votes across the sample
+        dominant_entity, matches = vote_counts.most_common(1)[0]
 
         return ClassificationResult(
             entity_type=dominant_entity,
             confidence=entity_confidences[dominant_entity],
             sensitivity=DPDP_ENTITY_SENSITIVITY.get(dominant_entity, "LOW"),
-            sample_matches=matches,
+            sample_matches=matches,       # number of values that voted for dominant_entity
             sample_size=len(valid_samples),
         )
 

@@ -18,14 +18,17 @@ from presidio_analyzer import PatternRecognizer, Pattern
 # ---------------------------------------------------------------------------
 AADHAAR_PATTERNS = [
     Pattern(
+        # Negative lookbehind prevents a false match on Indian phone numbers
+        # in +91XXXXXXXXXX format: `+919XXXXXXXXX` = 12 digits starting with 9,
+        # which satisfies the Aadhaar digit constraints.
         name="aadhaar_with_separator",
-        regex=r"\b[2-9]\d{3}[\s\-]?\d{4}[\s\-]?\d{4}\b",
-        score=0.85,
+        regex=r"(?<!\+)\b[2-9]\d{3}[\s\-]?\d{4}[\s\-]?\d{4}\b",
+        score=0.95,  # raised from 0.85 so context boost reaches 1.0 reliably
     ),
     Pattern(
         name="aadhaar_no_separator",
-        regex=r"\b[2-9]\d{11}\b",
-        score=0.6,  # lower — could be noise
+        regex=r"(?<!\+)\b[2-9]\d{11}\b",
+        score=0.75,
     ),
 ]
 
@@ -163,8 +166,11 @@ class DrivingLicenseRecognizer(PatternRecognizer):
 # ---------------------------------------------------------------------------
 IND_PHONE_PATTERNS = [
     Pattern(
+        # Matches +91/0091/91 followed by 10-digit Indian mobile.
+        # Allows one optional space or hyphen inside the 10-digit number
+        # (e.g. "+91 9876 543210", "+91 987 6543210") as well as no separator.
         name="ind_mobile_with_country_code",
-        regex=r"(?:\+91|0091|91)[\s\-]?[6-9]\d{9}\b",
+        regex=r"(?:\+91|0091|91)[\s\-]?[6-9]\d{2,4}[\s\-]?\d{5,7}\b",
         score=0.9,
     ),
     Pattern(
