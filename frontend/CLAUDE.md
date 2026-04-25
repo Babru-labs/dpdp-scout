@@ -1,0 +1,91 @@
+# CLAUDE.md — DPDP Scout Frontend
+
+## Stack
+
+- **Next.js 16** (App Router, TypeScript strict mode)
+- **Tailwind CSS** + **shadcn/ui 4.x** (base-nova style, neutral, CSS variables)
+- **React Query (TanStack)** for all server state — no useState for fetching
+- **Lucide React** for icons
+- **API client**: `lib/api.ts` — one typed function per backend endpoint
+- **Vitest + Testing Library** for smoke tests
+
+## Commands
+
+```bash
+npm run dev        # http://localhost:3000
+npm run build
+npm run lint
+npm run test       # vitest run (single pass)
+npm run test:watch # vitest watch
+```
+
+## Design Constraints (non-negotiable)
+
+- **Light mode only** — dark mode CSS block removed from globals.css
+- **Border radius max 8px on cards** — `--radius: 0.5rem` in globals.css
+- No purple gradients, no playful illustrations, no emojis in UI
+- Mixed density: spacious hero sections, dense tables
+- Authoritative tone — compliance tool for serious people
+
+## API
+
+Backend runs on `http://localhost:8000` (env: `NEXT_PUBLIC_API_URL`).
+All endpoints are unauthenticated (single default org).
+
+Key shapes — see `lib/api.ts` for full types:
+- `GET  /api/health`
+- `POST /api/connections` + `GET /api/connections`
+- `POST /api/connections/{id}/verify` — body: `{ role_arn }` (changed from GET in Step K)
+- `GET  /api/connections/{id}/cloudformation` (YAML download)
+- `POST /api/scans` + `GET /api/scans` + `GET /api/scans/{id}`
+
+Scans are async: POST returns immediately, poll GET /api/scans/{id} every 5s
+until status is "complete" or "failed". `ScanDetailView` handles polling via
+React Query `refetchInterval`.
+
+## State Management
+
+- React Query for all server state (queries + mutations)
+- `useState` / `useReducer` for local UI state (modal open, wizard step, etc.)
+- No Zustand, no Redux
+
+## What's Built — Dashboard is live
+
+All pages are wired to the real API. Start both servers and the full flow works end-to-end.
+
+### Pages
+- `app/scans/page.tsx` — Scan list with useQuery + ScanTableSkeleton loading state
+- `app/scans/[id]/page.tsx` — Thin server wrapper; delegates to ScanDetailView
+- `app/connections/page.tsx` — Thin server wrapper; delegates to ConnectionsView
+
+### Components
+- `components/layout/`: AppShell (sticky sidebar), Sidebar (with `aria-current`), PageHeader
+- `components/scans/`: ScoreCard, GapsSection, GapsList, FindingsTable, ExportButton, ScanTable + ScanTableSkeleton, ScanDetailView (client, useQuery + polling)
+- `components/connections/`: ConnectionsView (self-fetching with useQuery + queryClient invalidation), ConnectionTable + ConnectionTableSkeleton, ConnectWizard (4-step modal, real API calls)
+- `components/shared/EmptyState`: icon + title + description + optional CTA
+
+### Accessibility
+- `aria-current="page"` on active sidebar link
+- `aria-label` + `aria-expanded` on icon-only buttons (overflow menu, copy)
+- `h1` in PageHeader → `h2` in wizard steps → `h3` in EmptyState
+- Global focus ring via `outline-ring/50` in globals.css
+
+### Tests (`__tests__/`, 26 tests)
+- `api.test.ts` — all API client functions (8 tests)
+- `scans-list.test.tsx` — ScansPage renders, rows, empty state
+- `scan-detail.test.tsx` — ScanDetailView: complete, running states, all 3 sections
+- `connections.test.tsx` — ConnectionsView renders, rows, empty state
+- `connect-wizard.test.tsx` — step transitions, validation, confirm dialog, resume flow
+
+## End-to-end demo flow
+
+```bash
+# 1. Backend (in /dpdp-scout directory)
+uvicorn app.main:app --reload
+
+# 2. Frontend
+npm run dev
+
+# 3. Full flow
+# /connections → Add connection → Deploy CFN → Verify role → Run scan → /scans/[id]
+```
