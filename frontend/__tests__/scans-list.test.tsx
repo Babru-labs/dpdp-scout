@@ -1,0 +1,60 @@
+import { render, screen } from "@testing-library/react";
+import { vi, describe, it, expect, beforeEach } from "vitest";
+import ScansPage from "@/app/scans/page";
+import { DEMO_SCAN_LIST } from "@/lib/fixtures";
+import { createWrapper } from "./helpers";
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => "/scans",
+}));
+
+vi.mock("next/link", () => ({
+  default: ({ href, children, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) =>
+    <a href={href} {...props}>{children}</a>,
+}));
+
+vi.mock("@/lib/api", () => ({
+  API_BASE: "http://localhost:8000",
+  api: {
+    scans: { list: vi.fn(), get: vi.fn(), start: vi.fn() },
+    connections: {
+      list: vi.fn(), create: vi.fn(), verify: vi.fn(),
+      cloudformationUrl: (id: string) => `http://localhost:8000/api/connections/${id}/cloudformation`,
+    },
+    health: vi.fn(),
+  },
+}));
+
+import { api } from "@/lib/api";
+
+beforeEach(() => {
+  vi.mocked(api.scans.list).mockResolvedValue(DEMO_SCAN_LIST);
+});
+
+describe("ScansPage", () => {
+  it("renders without crashing", () => {
+    const { container } = render(<ScansPage />, { wrapper: createWrapper() });
+    expect(container.firstChild).toBeTruthy();
+  });
+
+  it("shows scan rows after loading", async () => {
+    render(<ScansPage />, { wrapper: createWrapper() });
+    const cell = await screen.findByText("Prod — ap-south-1");
+    expect(cell).toBeInTheDocument();
+  });
+
+  it("renders a row for each scan", async () => {
+    render(<ScansPage />, { wrapper: createWrapper() });
+    await screen.findByText("Prod — ap-south-1");
+    expect(screen.getByText("Staging — ap-south-1")).toBeInTheDocument();
+    expect(screen.getByText("Dev — us-east-1")).toBeInTheDocument();
+  });
+
+  it("shows empty state when no scans returned", async () => {
+    vi.mocked(api.scans.list).mockResolvedValueOnce([]);
+    render(<ScansPage />, { wrapper: createWrapper() });
+    const empty = await screen.findByText("No scans yet");
+    expect(empty).toBeInTheDocument();
+  });
+});

@@ -21,12 +21,12 @@ class TestCreateConnection:
     async def test_creates_db_record_and_returns_fields(self, client):
         response = await client.post(
             "/api/connections",
-            json={"role_arn": _VALID_ROLE_ARN, "region": "ap-south-1"},
+            json={"name": "Production AWS", "region": "ap-south-1"},
         )
         assert response.status_code == 201
         data = response.json()
         assert uuid.UUID(data["connection_id"])  # valid UUID
-        assert data["role_arn"] == _VALID_ROLE_ARN
+        assert data["name"] == "Production AWS"
         assert data["region"] == "ap-south-1"
         assert "external_id" in data
         assert data["cloudformation_url"].startswith("/api/connections/")
@@ -39,7 +39,7 @@ class TestCreateConnection:
         )
         response = await client.post(
             "/api/connections",
-            json={"role_arn": _VALID_ROLE_ARN, "region": "ap-south-1"},
+            json={"region": "ap-south-1"},
         )
         data = response.json()
         url = data["launch_stack_url"]
@@ -52,30 +52,16 @@ class TestCreateConnection:
 
     async def test_launch_stack_url_null_without_s3_env(self, client, monkeypatch):
         monkeypatch.delenv("DPDP_SCOUT_CFN_TEMPLATE_S3_URL", raising=False)
-        response = await client.post("/api/connections", json={"role_arn": _VALID_ROLE_ARN})
+        response = await client.post("/api/connections", json={})
         assert response.json()["launch_stack_url"] is None
 
-    async def test_invalid_role_arn_rejected(self, client):
-        for bad_arn in [
-            "not-a-valid-arn",
-            "arn:aws:iam::123:role/short-account-id",   # account not 12 digits
-            "arn:aws:s3:::my-bucket",                    # wrong service
-            "arn:aws:iam::123456789012:user/not-a-role", # wrong resource type
-        ]:
-            response = await client.post(
-                "/api/connections", json={"role_arn": bad_arn}
-            )
-            assert response.status_code == 422, f"Expected 422 for: {bad_arn}"
-
     async def test_external_ids_are_unique_per_connection(self, client):
-        r1 = await client.post("/api/connections", json={"role_arn": _VALID_ROLE_ARN})
-        r2 = await client.post("/api/connections", json={"role_arn": _VALID_ROLE_ARN_2})
+        r1 = await client.post("/api/connections", json={})
+        r2 = await client.post("/api/connections", json={})
         assert r1.json()["external_id"] != r2.json()["external_id"]
 
     async def test_external_id_is_cryptographically_random(self, client):
-        response = await client.post(
-            "/api/connections", json={"role_arn": _VALID_ROLE_ARN}
-        )
+        response = await client.post("/api/connections", json={})
         ext_id = response.json()["external_id"]
         # secrets.token_urlsafe(32) -> 43 URL-safe base64 chars
         assert len(ext_id) == 43
@@ -83,8 +69,14 @@ class TestCreateConnection:
         assert all(c in url_safe_chars for c in ext_id)
 
     async def test_default_region_is_ap_south_1(self, client):
-        response = await client.post("/api/connections", json={"role_arn": _VALID_ROLE_ARN})
+        response = await client.post("/api/connections", json={})
         assert response.json()["region"] == "ap-south-1"
+
+    async def test_created_connection_has_pending_status(self, client):
+        """Newly created connections have no role_arn — status must be 'pending'."""
+        await client.post("/api/connections", json={"name": "Test"})
+        items = (await client.get("/api/connections")).json()
+        assert items[0]["status"] == "pending"
 
 
 # ---------------------------------------------------------------------------
@@ -97,31 +89,33 @@ class TestListConnections:
         assert response.json() == []
 
     async def test_returns_created_connections(self, client):
-        await client.post("/api/connections", json={"role_arn": _VALID_ROLE_ARN})
-        await client.post("/api/connections", json={"role_arn": _VALID_ROLE_ARN_2})
+        await client.post("/api/connections", json={})
+        await client.post("/api/connections", json={})
         response = await client.get("/api/connections")
         assert response.status_code == 200
         assert len(response.json()) == 2
 
     async def test_lists_connection_fields(self, client):
         await client.post(
-            "/api/connections", json={"role_arn": _VALID_ROLE_ARN, "region": "us-east-1"}
+            "/api/connections", json={"name": "Prod", "region": "us-east-1"}
         )
         items = (await client.get("/api/connections")).json()
-        assert items[0]["role_arn"] == _VALID_ROLE_ARN
+        assert items[0]["name"] == "Prod"
         assert items[0]["region"] == "us-east-1"
+        assert items[0]["status"] == "pending"
         assert items[0]["last_scanned_at"] is None
+        assert items[0]["verified_at"] is None
+        assert "external_id" in items[0]
         assert "launch_stack_url" in items[0]
 
 
 # ---------------------------------------------------------------------------
-# GET /api/connections/{id}/verify
+# POST /api/connections/{id}/verify
 # ---------------------------------------------------------------------------
 class TestVerifyConnection:
     async def test_verify_success(self, client):
-        create_resp = await client.post(
-            "/api/connections", json={"role_arn": _VALID_ROLE_ARN}
-        )
+        create_resp = await client.post("/api/connections", json={})
+        assert create_resp.status_code == 201
         connection_id = create_resp.json()["connection_id"]
         ext_id = create_resp.json()["external_id"]
 
@@ -134,7 +128,7 @@ class TestVerifyConnection:
         }
         mock_identity = {
             "Account": "123456789012",
-            "Arn": f"arn:aws:sts::123456789012:assumed-role/DPDPScoutScanner/dpdp-scout-verify",
+            "Arn": "arn:aws:sts::123456789012:assumed-role/DPDPScoutScanner/dpdp-scout-verify",
             "UserId": "AROAIOSFODNN7EXAMPLE:dpdp-scout-verify",
         }
 
@@ -144,7 +138,10 @@ class TestVerifyConnection:
             mock_sts1.assume_role.return_value = mock_assumed
             mock_sts2.get_caller_identity.return_value = mock_identity
 
-            response = await client.get(f"/api/connections/{connection_id}/verify")
+            response = await client.post(
+                f"/api/connections/{connection_id}/verify",
+                json={"role_arn": _VALID_ROLE_ARN},
+            )
 
         assert response.status_code == 200
         data = response.json()
@@ -152,17 +149,60 @@ class TestVerifyConnection:
         assert data["account_id"] == "123456789012"
         assert "assumed_role_arn" in data
 
-        # Confirm AssumeRole was called with the right ExternalId
+        # Confirm AssumeRole was called with the right ARN and ExternalId
         mock_sts1.assume_role.assert_called_once()
         call_kwargs = mock_sts1.assume_role.call_args.kwargs
         assert call_kwargs["ExternalId"] == ext_id
         assert call_kwargs["RoleArn"] == _VALID_ROLE_ARN
         assert call_kwargs["DurationSeconds"] == 900
 
+    async def test_verify_sets_verified_status(self, client):
+        """After successful verify, GET /api/connections must show status=verified."""
+        create_resp = await client.post("/api/connections", json={})
+        connection_id = create_resp.json()["connection_id"]
+
+        mock_assumed = {
+            "Credentials": {"AccessKeyId": "X", "SecretAccessKey": "Y", "SessionToken": "Z"}
+        }
+        mock_identity = {
+            "Account": "123456789012",
+            "Arn": "arn:aws:sts::123456789012:assumed-role/R/s",
+            "UserId": "UID:s",
+        }
+
+        with patch("app.scanners.aws_scanner.boto3") as mock_boto:
+            mock_sts1, mock_sts2 = MagicMock(), MagicMock()
+            mock_boto.client.side_effect = [mock_sts1, mock_sts2]
+            mock_sts1.assume_role.return_value = mock_assumed
+            mock_sts2.get_caller_identity.return_value = mock_identity
+
+            await client.post(
+                f"/api/connections/{connection_id}/verify",
+                json={"role_arn": _VALID_ROLE_ARN},
+            )
+
+        items = (await client.get("/api/connections")).json()
+        conn = next(c for c in items if c["connection_id"] == connection_id)
+        assert conn["status"] == "verified"
+        assert conn["verified_at"] is not None
+
+    async def test_verify_invalid_role_arn_rejected(self, client):
+        create_resp = await client.post("/api/connections", json={})
+        connection_id = create_resp.json()["connection_id"]
+        for bad_arn in [
+            "not-a-valid-arn",
+            "arn:aws:iam::123:role/short-account-id",
+            "arn:aws:s3:::my-bucket",
+            "arn:aws:iam::123456789012:user/not-a-role",
+        ]:
+            response = await client.post(
+                f"/api/connections/{connection_id}/verify",
+                json={"role_arn": bad_arn},
+            )
+            assert response.status_code == 422, f"Expected 422 for: {bad_arn}"
+
     async def test_verify_failed_assumption_returns_400(self, client):
-        create_resp = await client.post(
-            "/api/connections", json={"role_arn": _VALID_ROLE_ARN}
-        )
+        create_resp = await client.post("/api/connections", json={})
         connection_id = create_resp.json()["connection_id"]
 
         with patch("app.scanners.aws_scanner.boto3") as mock_boto:
@@ -173,17 +213,47 @@ class TestVerifyConnection:
                 "AssumeRole",
             )
 
-            response = await client.get(f"/api/connections/{connection_id}/verify")
+            response = await client.post(
+                f"/api/connections/{connection_id}/verify",
+                json={"role_arn": _VALID_ROLE_ARN},
+            )
 
         assert response.status_code == 400
         assert "Not authorized" in response.json()["detail"]
 
+    async def test_verify_failed_sets_failed_status(self, client):
+        """After a failed verify, connection status must be 'failed' (not 'pending')."""
+        create_resp = await client.post("/api/connections", json={})
+        connection_id = create_resp.json()["connection_id"]
+
+        with patch("app.scanners.aws_scanner.boto3") as mock_boto:
+            mock_sts = MagicMock()
+            mock_boto.client.return_value = mock_sts
+            mock_sts.assume_role.side_effect = ClientError(
+                {"Error": {"Code": "AccessDenied", "Message": "Denied"}},
+                "AssumeRole",
+            )
+            await client.post(
+                f"/api/connections/{connection_id}/verify",
+                json={"role_arn": _VALID_ROLE_ARN},
+            )
+
+        items = (await client.get("/api/connections")).json()
+        conn = next(c for c in items if c["connection_id"] == connection_id)
+        assert conn["status"] == "failed"
+
     async def test_verify_unknown_connection_returns_404(self, client):
-        response = await client.get(f"/api/connections/{uuid6.uuid7()}/verify")
+        response = await client.post(
+            f"/api/connections/{uuid6.uuid7()}/verify",
+            json={"role_arn": _VALID_ROLE_ARN},
+        )
         assert response.status_code == 404
 
     async def test_verify_invalid_id_returns_400(self, client):
-        response = await client.get("/api/connections/not-a-uuid/verify")
+        response = await client.post(
+            "/api/connections/not-a-uuid/verify",
+            json={"role_arn": _VALID_ROLE_ARN},
+        )
         assert response.status_code == 400
 
 
@@ -192,7 +262,7 @@ class TestVerifyConnection:
 # ---------------------------------------------------------------------------
 class TestCloudFormationTemplate:
     async def _create_and_fetch(self, client):
-        create_resp = await client.post("/api/connections", json={"role_arn": _VALID_ROLE_ARN})
+        create_resp = await client.post("/api/connections", json={})
         assert create_resp.status_code == 201
         connection_id = create_resp.json()["connection_id"]
         ext_id = create_resp.json()["external_id"]

@@ -11,9 +11,12 @@ Endpoints:
   GET  /api/scans                    — list all scans (dashboard)
   GET  /api/health
 """
+import asyncio
+import logging
 import os
 import re
 import secrets
+import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -25,7 +28,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -34,6 +37,13 @@ from app.db.session import async_session_factory, get_db, get_session
 from app.models import AWSConnection, Gap, Organization, Scan, ScannedDataStore, Finding
 from app.scanners.aws_scanner import AWSScanner, verify_role_assumption
 
+logger = logging.getLogger(__name__)
+# Uvicorn's LOGGING_CONFIG leaves the root logger without handlers, so
+# application loggers at INFO level go nowhere. Attach one directly.
+_log_handler = logging.StreamHandler()
+_log_handler.setFormatter(logging.Formatter("%(levelname)s:     %(name)s: %(message)s"))
+logger.addHandler(_log_handler)
+logger.setLevel(logging.INFO)
 
 # ---------------------------------------------------------------------------
 # CloudFormation template
@@ -198,8 +208,12 @@ app.add_middleware(
 # Request / response schemas
 # ---------------------------------------------------------------------------
 class CreateConnectionRequest(BaseModel):
-    role_arn: str
     region: str = Field("ap-south-1", description="AWS region to scan")
+    name: str | None = Field(None, description="Human-readable label for this connection")
+
+
+class VerifyConnectionRequest(BaseModel):
+    role_arn: str
 
     @field_validator("role_arn")
     @classmethod
@@ -234,7 +248,7 @@ async def create_connection(
     CloudFormation template URL the customer deploys in their AWS account."""
     connection = AWSConnection(
         org_id=app.state.default_org_id,
-        role_arn=request.role_arn,
+        name=request.name,
         external_id=secrets.token_urlsafe(32),
         region=request.region,
     )
@@ -243,7 +257,7 @@ async def create_connection(
     await db.refresh(connection)
     return {
         "connection_id": str(connection.id),
-        "role_arn": connection.role_arn,
+        "name": connection.name,
         "external_id": connection.external_id,
         "region": connection.region,
         "cloudformation_url": f"/api/connections/{connection.id}/cloudformation",
@@ -264,8 +278,11 @@ async def list_connections(db: AsyncSession = Depends(get_db)):
     return [
         {
             "connection_id": str(c.id),
-            "role_arn": c.role_arn,
+            "name": c.name,
+            "external_id": c.external_id,
             "region": c.region,
+            "status": _connection_status(c),
+            "verified_at": c.verified_at.isoformat() if c.verified_at else None,
             "last_scanned_at": c.last_scanned_at.isoformat() if c.last_scanned_at else None,
             "launch_stack_url": _launch_stack_url(c),
         }
@@ -273,12 +290,21 @@ async def list_connections(db: AsyncSession = Depends(get_db)):
     ]
 
 
-@app.get("/api/connections/{connection_id}/verify")
+def _connection_status(c: "AWSConnection") -> str:
+    if c.role_arn is None:
+        return "pending"
+    if c.verified_at is not None:
+        return "verified"
+    return "failed"
+
+
+@app.post("/api/connections/{connection_id}/verify")
 async def verify_connection(
     connection_id: str,
+    request: VerifyConnectionRequest,
     db: AsyncSession = Depends(get_db),
 ):
-    """AssumeRole + GetCallerIdentity to confirm the IAM role is correctly set up."""
+    """Store the IAM role ARN and verify it with AssumeRole + GetCallerIdentity."""
     uid = _parse_uuid(connection_id)
     connection = await db.scalar(
         select(AWSConnection).where(
@@ -287,9 +313,15 @@ async def verify_connection(
     )
     if not connection:
         raise HTTPException(status_code=404, detail="Connection not found")
+
+    connection.role_arn = request.role_arn
     try:
-        return verify_role_assumption(connection.role_arn, connection.external_id)
+        result = verify_role_assumption(request.role_arn, connection.external_id)
+        connection.verified_at = datetime.utcnow()
+        await db.commit()
+        return result
     except ClientError as e:
+        await db.commit()  # persist role_arn so status becomes "failed"
         raise HTTPException(
             status_code=400,
             detail=f"Role assumption failed: {e.response['Error']['Message']}",
@@ -391,8 +423,27 @@ async def get_scan(scan_id: str, db: AsyncSession = Depends(get_db)):
 
 @app.get("/api/scans")
 async def list_scans(db: AsyncSession = Depends(get_db)):
-    rows = await db.scalars(
-        select(Scan)
+    findings_sq = (
+        select(func.count(Finding.id))
+        .where(Finding.scan_id == Scan.id)
+        .correlate(Scan)
+        .scalar_subquery()
+    )
+    gaps_sq = (
+        select(func.count(Gap.id))
+        .where(Gap.scan_id == Scan.id)
+        .correlate(Scan)
+        .scalar_subquery()
+    )
+    result = await db.execute(
+        select(
+            Scan,
+            AWSConnection.name.label("conn_name"),
+            AWSConnection.role_arn.label("conn_role_arn"),
+            findings_sq.label("findings_count"),
+            gaps_sq.label("gaps_count"),
+        )
+        .outerjoin(AWSConnection, Scan.connection_id == AWSConnection.id)
         .where(Scan.org_id == app.state.default_org_id, Scan.not_deleted())
         .order_by(Scan.started_at.desc())
     )
@@ -401,10 +452,17 @@ async def list_scans(db: AsyncSession = Depends(get_db)):
             "scan_id": str(s.id),
             "status": s.status,
             "started_at": s.started_at.isoformat(),
+            "connection_name": conn_name or (conn_role_arn.rsplit("/", 1)[-1] if conn_role_arn else None),
             "compliance_score": s.compliance_score,
             "compliance_grade": s.compliance_grade,
+            "findings_count": findings_count,
+            "gaps_count": gaps_count,
+            "duration_seconds": (
+                (s.completed_at - s.started_at).total_seconds()
+                if s.completed_at else None
+            ),
         }
-        for s in rows
+        for s, conn_name, conn_role_arn, findings_count, gaps_count in result.all()
     ]
 
 
@@ -412,11 +470,14 @@ async def list_scans(db: AsyncSession = Depends(get_db)):
 # Background task
 # ---------------------------------------------------------------------------
 async def _run_scan_task(scan_id: uuid.UUID, connection_id: uuid.UUID, sample_size: int):
+    t0 = time.monotonic()
+    logger.info("scan.start scan_id=%s connection_id=%s sample_size=%d", scan_id, connection_id, sample_size)
     async with get_session() as session:
         try:
             connection = await session.get(AWSConnection, connection_id)
             if not connection:
                 raise ValueError(f"Connection {connection_id} not found")
+            logger.info("scan.connection_loaded scan_id=%s role_arn=%s region=%s", scan_id, connection.role_arn, connection.region)
 
             scanner = AWSScanner.from_connection(
                 role_arn=connection.role_arn,
@@ -424,14 +485,27 @@ async def _run_scan_task(scan_id: uuid.UUID, connection_id: uuid.UUID, sample_si
                 region=connection.region,
             )
             orchestrator = ScanOrchestrator(sample_size=sample_size)
-            report = orchestrator.run_scan(scanner, scan_id=str(scan_id))
+
+            logger.info("scan.orchestrator_start scan_id=%s", scan_id)
+            t_scan = time.monotonic()
+            report = await asyncio.to_thread(orchestrator.run_scan, scanner, str(scan_id))
+            logger.info(
+                "scan.orchestrator_done scan_id=%s elapsed=%.1fs stores=%d findings=%d gaps=%d score=%s",
+                scan_id, time.monotonic() - t_scan,
+                report.data_stores_scanned, len(report.findings), len(report.gaps),
+                report.compliance_score.score if report.compliance_score else None,
+            )
+
+            logger.info("scan.persist_start scan_id=%s", scan_id)
             await _persist_report(session, scan_id, report)
 
             connection.last_scanned_at = datetime.utcnow()
             await session.commit()
+            logger.info("scan.complete scan_id=%s total_elapsed=%.1fs", scan_id, time.monotonic() - t0)
         except Exception:
             import traceback
             traceback.print_exc()
+            logger.error("scan.failed scan_id=%s elapsed=%.1fs", scan_id, time.monotonic() - t0)
             scan = await session.get(Scan, scan_id)
             if scan:
                 scan.status = "failed"

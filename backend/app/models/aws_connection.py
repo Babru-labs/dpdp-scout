@@ -25,12 +25,15 @@ class AWSConnection(TimestampMixin, SoftDeleteMixin, Base):
         ForeignKey("organizations.id", ondelete="CASCADE"),
         nullable=False,
     )
-    # arn:aws:iam::<12-digits>:role/<name> — validated at the API layer
-    role_arn: Mapped[str] = mapped_column(String(2048), nullable=False)
+    name: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
+    # Set during verify step — null means connection is pending (not yet verified)
+    role_arn: Mapped[Optional[str]] = mapped_column(String(2048), nullable=True)
     # secrets.token_urlsafe(32) — 43 URL-safe base64 chars, unique per connection
     external_id: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     region: Mapped[str] = mapped_column(String(50), nullable=False, default="ap-south-1")
     last_scanned_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    # Set on successful AssumeRole verification; null = pending or failed
+    verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
     organization: Mapped["Organization"] = relationship(back_populates="connections")
     scans: Mapped[list["Scan"]] = relationship(back_populates="connection")

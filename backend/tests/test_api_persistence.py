@@ -27,7 +27,7 @@ async def _create_connection_via_api(client) -> str:
     """POST /api/connections and return the connection_id string."""
     resp = await client.post(
         "/api/connections",
-        json={"role_arn": _VALID_ROLE_ARN, "region": "ap-south-1"},
+        json={"name": "Test Connection", "region": "ap-south-1"},
     )
     assert resp.status_code == 201
     return resp.json()["connection_id"]
@@ -196,6 +196,77 @@ class TestListScans:
         response = await client.get("/api/scans")
         assert response.status_code == 200
         assert response.json() == []
+
+    async def test_list_includes_enriched_fields(self, client, test_engine):
+        """GET /api/scans must return findings_count, gaps_count, duration_seconds, connection_name."""
+        connection_id = uuid.UUID(await _create_connection_via_api(client))
+
+        Session = async_sessionmaker(test_engine, expire_on_commit=False)
+        async with Session() as s:
+            org = await s.scalar(select(Organization).where(Organization.name == "default"))
+            now = datetime.utcnow()
+            scan = Scan(
+                org_id=org.id,
+                connection_id=connection_id,
+                status="complete",
+                started_at=now,
+                completed_at=now,
+                compliance_score=77,
+                compliance_grade="B",
+                compliance_summary="OK",
+                data_stores_scanned=1,
+                errors=[],
+            )
+            s.add(scan)
+            await s.flush()
+
+            store = ScannedDataStore(
+                scan_id=scan.id,
+                store_type="s3",
+                identifier="s3://test",
+                display_name="test",
+                region="ap-south-1",
+                is_encrypted=True,
+                is_publicly_accessible=False,
+                store_metadata={},
+                discovered_at=now,
+            )
+            s.add(store)
+            await s.flush()
+
+            s.add(Finding(
+                scan_id=scan.id,
+                data_store_id=store.id,
+                field_name="email",
+                entity_type="EMAIL_ADDRESS",
+                confidence=0.9,
+                sensitivity="MEDIUM",
+                evidence={},
+            ))
+            s.add(Gap(
+                scan_id=scan.id,
+                rule_id="DPDP-TEST-01",
+                title="Test gap",
+                description="...",
+                dpdp_citation="DPDP Act §1",
+                severity="low",
+                affected_resources=["s3://test"],
+                remediation="Fix it.",
+                evidence={},
+            ))
+            await s.commit()
+
+        resp = await client.get("/api/scans")
+        assert resp.status_code == 200
+        items = resp.json()
+        assert len(items) == 1
+        item = items[0]
+        assert item["findings_count"] == 1
+        assert item["gaps_count"] == 1
+        assert item["duration_seconds"] == pytest.approx(0.0, abs=0.1)
+        assert item["connection_name"] == "Test Connection"
+        assert item["compliance_score"] == 77
+        assert item["compliance_grade"] == "B"
 
     async def test_lists_only_non_deleted(self, client, test_engine):
         connection_id = uuid.UUID(await _create_connection_via_api(client))
