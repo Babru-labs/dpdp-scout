@@ -18,6 +18,7 @@ from botocore.exceptions import ClientError, NoCredentialsError
 from tenacity import retry, stop_after_attempt, wait_exponential
 
 from app.scanners.base import BaseScanner, DataStore, DataStoreType, Field
+from app.scanners.structured_sampler import extract_columns
 
 logger = logging.getLogger(__name__)
 
@@ -294,10 +295,12 @@ class AWSScanner(BaseScanner):
         return None
 
     def _sample_s3(self, store: DataStore, sample_size: int) -> List[Field]:
-        """For S3, we treat each object as a 'field' with its first N lines as sample.
-        
-        In the MVP we only sample CSV/JSON/TXT files — binary formats need
-        separate handling (Parquet, Avro, images with OCR).
+        """Sample structured files in an S3 bucket as per-column Fields.
+
+        Reads the first 8 KB of each object and delegates parsing to
+        extract_columns(), which handles CSV, TSV, NDJSON, and JSON-array
+        formats.  Unsupported formats fall back to raw lines.
+        Binary-only formats (Parquet, Avro, images) are skipped.
         """
         s3 = self.session.client("s3")
         bucket = store.display_name
@@ -308,21 +311,19 @@ class AWSScanner(BaseScanner):
             logger.error(f"S3 list failed for {bucket}: {e}")
             return []
 
+        _BINARY_EXTS = (".parquet", ".avro", ".orc", ".png", ".jpg", ".jpeg",
+                        ".gif", ".pdf", ".zip", ".gz", ".tar")
+
         fields = []
-        for obj in response.get("Contents", [])[:10]:  # sample 10 objects max
+        for obj in response.get("Contents", [])[:10]:  # sample up to 10 objects
             key = obj["Key"]
-            if not self._is_textlike(key):
+            if key.lower().endswith(_BINARY_EXTS):
                 continue
             try:
-                body = s3.get_object(Bucket=bucket, Key=key, Range="bytes=0-8192")
-                text = body["Body"].read().decode("utf-8", errors="ignore")
-                # Split into lines, take first N
-                lines = [ln.strip() for ln in text.split("\n") if ln.strip()][:sample_size]
-                fields.append(Field(name=key, sample_values=lines))
-            except (ClientError, UnicodeDecodeError):
+                body = s3.get_object(Bucket=bucket, Key=key, Range="bytes=0-8191")
+                content = body["Body"].read()
+                object_fields = extract_columns(content, key, sample_size=sample_size)
+                fields.extend(object_fields)
+            except ClientError:
                 continue
         return fields
-
-    def _is_textlike(self, key: str) -> bool:
-        textlike = (".csv", ".json", ".txt", ".log", ".tsv", ".ndjson")
-        return key.lower().endswith(textlike)
