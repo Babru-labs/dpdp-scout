@@ -47,9 +47,6 @@ alembic/versions/*.pyc
 .claude/*
 !.claude/settings.json
 
-# Stale context / continuation prompts
-CLAUDE_CONTEXT.md
-
 # Logs
 *.log
 logs/
