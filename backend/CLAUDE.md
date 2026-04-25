@@ -92,6 +92,11 @@ Structured lifecycle log lines emitted at INFO level:
 - `scan.complete` — total wall-clock elapsed
 - `scan.failed` — on any exception
 
+Verified performance (20 PII rows, S3 + DynamoDB, ap-south-1):
+- `scan.orchestrator_done elapsed=8.1s` — boto3 discovery + spaCy NER
+- `scan.complete total_elapsed=11.0s` — includes DB persist
+- Frontend wall-clock (POST → status=complete in React Query): **~19s**
+
 ## Current MVP Constraints
 
 - **CORS**: configured for `http://localhost:3000` (frontend dev server). See `CORSMiddleware` block in `app/api/main.py`.
