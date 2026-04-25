@@ -116,6 +116,7 @@ body {
   padding: 0.5cm 0.65cm;
   margin-bottom: 0.4cm;
   page-break-inside: avoid;
+  break-inside: avoid;
 }
 
 .gap-severity-pill {
@@ -175,6 +176,8 @@ body {
 
 /* ── Findings table ──────────────────────────────────────── */
 .findings-store-group { page-break-inside: avoid; margin-bottom: 0.6cm; }
+.findings-table thead { display: table-header-group; }
+.findings-table tbody { display: table-row-group; }
 .findings-store-name {
   font-size: 9pt;
   font-weight: bold;
