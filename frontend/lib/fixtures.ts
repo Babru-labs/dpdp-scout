@@ -1,4 +1,4 @@
-import type { Connection, ScanComplete, ScanListItem } from "./api";
+import type { Connection, ConnectionDetail, ScanComplete, ScanListItem } from "./api";
 
 export const DEMO_SCAN: ScanComplete = {
   scan_id: "019dc3cc-f62f-7b26-82b4-77eb62e28b5e",
@@ -78,6 +78,41 @@ export const DEMO_SCAN: ScanComplete = {
     },
   ],
   errors: [],
+};
+
+export const DEMO_CONNECTION_DETAIL: ConnectionDetail = {
+  connection_id: "019dc3cc-f62f-7b26-82b4-77eb62e28b5a",
+  name: "Prod — ap-south-1",
+  external_id: "abc123def456ghi789jkl012mno345pqr678stu9",
+  region: "ap-south-1",
+  role_arn: "arn:aws:iam::123456789012:role/DPDPScoutScanner",
+  status: "verified",
+  verified_at: "2026-04-24T12:00:00.000Z",
+  last_scanned_at: "2026-04-25T08:42:10.000Z",
+  created_at: "2026-04-20T10:00:00.000Z",
+  launch_stack_url: null,
+  scans: [
+    {
+      scan_id: "019dc3cc-f62f-7b26-82b4-77eb62e28b5e",
+      status: "complete",
+      started_at: "2026-04-25T08:42:10.000Z",
+      compliance_score: 77,
+      compliance_grade: "B",
+      findings_count: 12,
+      gaps_count: 3,
+      duration_seconds: 8.4,
+    },
+    {
+      scan_id: "019dc3cc-f62f-7b26-82b4-77eb62e28b5f",
+      status: "complete",
+      started_at: "2026-04-24T14:15:00.000Z",
+      compliance_score: 91,
+      compliance_grade: "A",
+      findings_count: 4,
+      gaps_count: 1,
+      duration_seconds: 11.2,
+    },
+  ],
 };
 
 export const DEMO_CONNECTION_LIST: Connection[] = [

@@ -40,6 +40,7 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-# dev utilities
-screenshot*.png
-screenshot.mjs
+# dev utilities — screenshots and ad-hoc scripts at the frontend root only
+# Leading / scopes the pattern to this directory; does not affect public/ or app/
+/*.png
+/*.mjs

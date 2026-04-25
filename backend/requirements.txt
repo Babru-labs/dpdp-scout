@@ -25,6 +25,11 @@ spacy==3.8.14
 # Database scanning
 sqlparse==0.5.1
 
+# PDF export — xhtml2pdf converts HTML+CSS to PDF (pure Python, no GTK deps).
+# Note: WeasyPrint produces higher-fidelity output on Linux but requires GTK+
+# native libraries not available on Windows without MSYS2.
+xhtml2pdf==0.2.17
+
 # Utilities
 tenacity==9.0.0  # retries for flaky AWS calls
 structlog==24.4.0  # structured logging

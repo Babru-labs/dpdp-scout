@@ -37,6 +37,31 @@ export type Connection = {
   launch_stack_url: string | null;
 };
 
+export type ConnectionScanItem = {
+  scan_id: string;
+  status: "running" | "complete" | "failed";
+  started_at: string;
+  compliance_score: number | null;
+  compliance_grade: string | null;
+  findings_count: number;
+  gaps_count: number;
+  duration_seconds: number | null;
+};
+
+export type ConnectionDetail = {
+  connection_id: string;
+  name: string | null;
+  external_id: string;
+  region: string;
+  role_arn: string | null;
+  status: "verified" | "pending" | "failed";
+  verified_at: string | null;
+  last_scanned_at: string | null;
+  created_at: string | null;
+  launch_stack_url: string | null;
+  scans: ConnectionScanItem[];
+};
+
 export type VerifyResult = {
   verified: boolean;
   account_id: string;
@@ -132,6 +157,8 @@ export const api = {
       }),
 
     list: () => request<Connection[]>("/api/connections"),
+
+    get: (id: string) => request<ConnectionDetail>(`/api/connections/${id}`),
 
     verify: (id: string, body: { role_arn: string }) =>
       request<VerifyResult>(`/api/connections/${id}/verify`, {

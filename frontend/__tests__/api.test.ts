@@ -37,6 +37,18 @@ describe("api.connections", () => {
     );
   });
 
+  it("get GETs /api/connections/{id}", async () => {
+    const spy = mockFetch({ connection_id: "x", name: "Test", external_id: "y", region: "ap-south-1", role_arn: null, status: "pending", verified_at: null, last_scanned_at: null, created_at: null, launch_stack_url: null, scans: [] });
+    await api.connections.get("conn-id");
+    expect(spy).toHaveBeenCalledWith(`${API_BASE}/api/connections/conn-id`, expect.any(Object));
+  });
+
+  it("delete DELETEs /api/connections/{id} and returns undefined", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const result = await api.connections.delete("conn-id");
+    expect(result).toBeUndefined();
+  });
+
   it("cloudformationUrl returns the correct URL", () => {
     expect(api.connections.cloudformationUrl("abc")).toBe(`${API_BASE}/api/connections/abc/cloudformation`);
   });

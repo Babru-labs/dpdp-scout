@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<style>
+/* ── Page setup ─────────────────────────────────────────── */
+@page {
+  size: A4;
+  margin: 2cm 1.8cm 2.5cm 1.8cm;
+  @frame footer_frame {
+    -pdf-frame-content: pdf_footer;
+    bottom: 0.8cm;
+    left: 1.8cm;
+    right: 1.8cm;
+    height: 0.6cm;
+  }
+}
+
+/* ── Reset / base ────────────────────────────────────────── */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 9.5pt;
+  color: #111827;
+  line-height: 1.45;
+}
+
+/* ── Footer (appears on every page via @frame) ───────────── */
+#pdf_footer {
+  font-size: 7.5pt;
+  color: #9ca3af;
+  border-top: 0.5pt solid #e5e7eb;
+  padding-top: 3pt;
+}
+#pdf_footer table { width: 100%; }
+#pdf_footer td { vertical-align: top; }
+#pdf_footer td.right { text-align: right; }
+
+/* ── Utility ─────────────────────────────────────────────── */
+.mono { font-family: "Courier New", Courier, monospace; }
+.bold { font-weight: bold; }
+.muted { color: #6b7280; }
+.upper { text-transform: uppercase; letter-spacing: 0.5pt; font-size: 7.5pt; font-weight: bold; }
+
+/* ── Cover page ──────────────────────────────────────────── */
+.cover { padding-top: 2.5cm; }
+
+.cover-header { margin-bottom: 1.2cm; }
+.cover-header .product { font-size: 9pt; font-weight: bold; color: #6b7280; text-transform: uppercase; letter-spacing: 1pt; }
+.cover-header .title { font-size: 22pt; font-weight: bold; color: #111827; margin-top: 0.3cm; line-height: 1.15; }
+
+.cover-meta { margin-bottom: 1.4cm; }
+.cover-meta table { width: 100%; }
+.cover-meta td { padding: 4pt 0; font-size: 9pt; }
+.cover-meta td.label { color: #6b7280; width: 36%; }
+.cover-meta td.value { color: #111827; font-weight: bold; }
+
+.cover-score-block {
+  border-radius: 6pt;
+  padding: 1.2cm 1.5cm;
+  margin-bottom: 1.2cm;
+}
+.cover-score-block .score-number {
+  font-size: 72pt;
+  font-weight: bold;
+  line-height: 1;
+}
+.cover-score-block .score-grade-row {
+  margin-top: 4pt;
+  font-size: 10pt;
+  font-weight: bold;
+  color: #374151;
+}
+.cover-score-block .score-summary {
+  margin-top: 0.6cm;
+  font-size: 9pt;
+  color: #374151;
+  line-height: 1.55;
+  max-width: 14cm;
+}
+
+.cover-stats { margin-bottom: 1.2cm; }
+.cover-stats table { width: 100%; border-collapse: collapse; }
+.cover-stats .stat-cell {
+  width: 25%;
+  padding: 0.5cm 0.3cm;
+  text-align: center;
+  background: #f9fafb;
+  border: 0.5pt solid #e5e7eb;
+}
+.cover-stats .stat-num { font-size: 16pt; font-weight: bold; color: #111827; }
+.cover-stats .stat-label { font-size: 7.5pt; color: #6b7280; margin-top: 3pt; text-transform: uppercase; letter-spacing: 0.4pt; }
+
+/* ── Section headers ─────────────────────────────────────── */
+.section-header {
+  border-bottom: 1.5pt solid #111827;
+  padding-bottom: 4pt;
+  margin-bottom: 0.5cm;
+  margin-top: 0.8cm;
+}
+.section-header table { width: 100%; border-collapse: collapse; }
+.section-header .section-title {
+  font-size: 10.5pt;
+  font-weight: bold;
+  color: #111827;
+  text-transform: uppercase;
+  letter-spacing: 0.7pt;
+}
+.section-header .section-count { color: #6b7280; font-size: 9pt; text-align: right; }
+
+/* ── Gap cards ───────────────────────────────────────────── */
+.gap-card {
+  border: 0.5pt solid #e5e7eb;
+  border-radius: 5pt;
+  padding: 0.5cm 0.65cm;
+  margin-bottom: 0.4cm;
+  page-break-inside: avoid;
+  break-inside: avoid;
+}
+
+.gap-severity-pill {
+  display: inline-block;
+  font-size: 7pt;
+  font-weight: bold;
+  text-transform: uppercase;
+  letter-spacing: 0.5pt;
+  padding: 2pt 6pt;
+  border-radius: 3pt;
+  margin-right: 6pt;
+}
+
+.gap-title { font-size: 10pt; font-weight: bold; color: #111827; }
+
+.gap-citation {
+  display: inline-block;
+  margin-top: 6pt;
+  padding: 3pt 8pt;
+  background: #f3f4f6;
+  border-radius: 3pt;
+  font-size: 8pt;
+  font-family: "Courier New", Courier, monospace;
+  color: #374151;
+}
+
+.gap-description { margin-top: 8pt; font-size: 9pt; color: #374151; line-height: 1.55; }
+
+.gap-section-label {
+  margin-top: 10pt;
+  font-size: 7.5pt;
+  font-weight: bold;
+  text-transform: uppercase;
+  letter-spacing: 0.5pt;
+  color: #6b7280;
+  margin-bottom: 4pt;
+}
+
+.gap-resource {
+  font-family: "Courier New", Courier, monospace;
+  font-size: 8pt;
+  color: #374151;
+  margin-left: 8pt;
+  margin-bottom: 2pt;
+}
+
+.gap-remediation {
+  margin-top: 6pt;
+  padding: 8pt 10pt;
+  background: #f9fafb;
+  border-radius: 3pt;
+  font-size: 8.5pt;
+  color: #374151;
+  line-height: 1.55;
+  white-space: pre-line;
+}
+
+/* ── Findings table ──────────────────────────────────────── */
+.findings-store-group { page-break-inside: avoid; margin-bottom: 0.6cm; }
+.findings-table thead { display: table-header-group; }
+.findings-table tbody { display: table-row-group; }
+.findings-store-name {
+  font-size: 9pt;
+  font-weight: bold;
+  color: #111827;
+  padding: 5pt 8pt;
+  background: #f3f4f6;
+  border: 0.5pt solid #e5e7eb;
+  border-bottom: none;
+  border-radius: 4pt 4pt 0 0;
+}
+
+.findings-table {
+  width: 100%;
+  border-collapse: collapse;
+  border: 0.5pt solid #e5e7eb;
+  border-radius: 0 0 4pt 4pt;
+  font-size: 8.5pt;
+}
+.findings-table th {
+  background: #f9fafb;
+  padding: 5pt 8pt;
+  text-align: left;
+  font-size: 7.5pt;
+  font-weight: bold;
+  text-transform: uppercase;
+  letter-spacing: 0.5pt;
+  color: #6b7280;
+  border-bottom: 0.5pt solid #e5e7eb;
+}
+.findings-table td {
+  padding: 5pt 8pt;
+  border-bottom: 0.5pt solid #f3f4f6;
+  vertical-align: middle;
+}
+.findings-table tr:last-child td { border-bottom: none; }
+
+.sensitivity-pill {
+  display: inline-block;
+  font-size: 7pt;
+  font-weight: bold;
+  text-transform: uppercase;
+  letter-spacing: 0.5pt;
+  padding: 2pt 5pt;
+  border-radius: 2pt;
+}
+</style>
+</head>
+<body>
+
+<!-- ── Footer (registered via @frame) ─────────────────────── -->
+<div id="pdf_footer">
+  <table>
+    <tr>
+      <td>Scan {{ scan_id_short }} &nbsp;·&nbsp; Generated {{ generated_at }} &nbsp;·&nbsp; Generated by DPDP Scout</td>
+      <td class="right">Page <pdf:pagenumber> of <pdf:pagecount></td>
+    </tr>
+  </table>
+</div>
+
+<!-- ════════════════════════════════════════════════════════ -->
+<!-- COVER PAGE                                              -->
+<!-- ════════════════════════════════════════════════════════ -->
+<div class="cover">
+
+  <!-- Header -->
+  <div class="cover-header">
+    <div class="product">DPDP Scout</div>
+    <div class="title">DPDP Compliance<br/>Scan Report</div>
+  </div>
+
+  <!-- Connection + Scan metadata -->
+  <div class="cover-meta">
+    <table>
+      <tr>
+        <td class="label">Connection</td>
+        <td class="value">{{ scan.connection_name or "—" }}</td>
+      </tr>
+      <tr>
+        <td class="label">Region</td>
+        <td class="value">{{ scan.connection_region or "—" }}</td>
+      </tr>
+      <tr>
+        <td class="label">Scan date</td>
+        <td class="value">{{ scan.started_at[:10] }}</td>
+      </tr>
+      <tr>
+        <td class="label">Duration</td>
+        <td class="value">{{ duration_str }}</td>
+      </tr>
+    </table>
+  </div>
+
+  <!-- Score block -->
+  <div class="cover-score-block"
+       style="background: {{ grade_meta.surface }}; border: 1pt solid {{ grade_meta.border }};">
+    <div class="score-number" style="color: {{ grade_meta.text }};">
+      {{ scan.compliance_score.score }}
+    </div>
+    <div class="score-grade-row">
+      Grade {{ scan.compliance_score.grade }} &nbsp;·&nbsp; {{ grade_meta.label }} &nbsp;·&nbsp; Out of 100
+    </div>
+    <div class="score-summary">{{ scan.compliance_score.summary }}</div>
+  </div>
+
+  <!-- Stats grid -->
+  <div class="cover-stats">
+    <table>
+      <tr>
+        <td class="stat-cell">
+          <div class="stat-num">{{ scan.summary.data_stores_scanned }}</div>
+          <div class="stat-label">Data stores scanned</div>
+        </td>
+        <td class="stat-cell">
+          <div class="stat-num">{{ scan.summary.findings_count }}</div>
+          <div class="stat-label">PII findings</div>
+        </td>
+        <td class="stat-cell">
+          <div class="stat-num">{{ scan.summary.gaps_count }}</div>
+          <div class="stat-label">Compliance gaps</div>
+        </td>
+        <td class="stat-cell">
+          <div class="stat-num"
+               {% if scan.summary.critical_gaps > 0 %}style="color: #b91c1c;"{% elif scan.summary.high_gaps > 0 %}style="color: #c2410c;"{% endif %}>
+            {{ scan.summary.critical_gaps + scan.summary.high_gaps }}
+          </div>
+          <div class="stat-label">Critical / High gaps</div>
+        </td>
+      </tr>
+    </table>
+  </div>
+
+</div><!-- /cover -->
+
+
+<!-- ════════════════════════════════════════════════════════ -->
+<!-- PAGE 2+: COMPLIANCE GAPS                                -->
+<!-- ════════════════════════════════════════════════════════ -->
+{% if sorted_gaps %}
+<pdf:nextpage />
+
+<div class="section-header">
+  <table><tr>
+    <td><span class="section-title">Compliance Gaps</span></td>
+    <td class="section-count">{{ sorted_gaps | length }}</td>
+  </tr></table>
+</div>
+
+{% for gap in sorted_gaps %}
+{% set sev = severity_meta.get(gap.severity, severity_meta.high) %}
+<div class="gap-card">
+
+  <!-- Severity + title -->
+  <div>
+    <span class="gap-severity-pill"
+          style="color: {{ sev.text }}; background: {{ sev.surface }}; border: 0.5pt solid {{ sev.border }};">
+      {{ sev.label }}
+    </span>
+    <span class="gap-title">{{ gap.title }}</span>
+  </div>
+
+  <!-- DPDP citation -->
+  <div class="gap-citation">{{ gap.dpdp_citation }}</div>
+
+  <!-- Description -->
+  <div class="gap-description">{{ gap.description }}</div>
+
+  <!-- Affected resources -->
+  {% if gap.affected_resources %}
+  <div class="gap-section-label">Affected resources</div>
+  {% for r in gap.affected_resources %}
+  <div class="gap-resource">· {{ r }}</div>
+  {% endfor %}
+  {% endif %}
+
+  <!-- Remediation -->
+  {% if gap.remediation %}
+  <div class="gap-section-label" style="margin-top: 10pt;">Remediation</div>
+  <div class="gap-remediation">{{ gap.remediation }}</div>
+  {% endif %}
+
+</div>
+{% endfor %}
+{% endif %}
+
+
+<!-- ════════════════════════════════════════════════════════ -->
+<!-- PAGE N: PII FINDINGS                                    -->
+<!-- ════════════════════════════════════════════════════════ -->
+{% if grouped_findings %}
+<pdf:nextpage />
+
+<div class="section-header">
+  <table><tr>
+    <td><span class="section-title">PII Findings</span></td>
+    <td class="section-count">{{ scan.findings | length }}</td>
+  </tr></table>
+</div>
+
+{% for group in grouped_findings %}
+<div class="findings-store-group">
+  <div class="findings-store-name">{{ group.store }}</div>
+  <table class="findings-table">
+    <thead>
+      <tr>
+        <th style="width: 28%;">Field</th>
+        <th style="width: 26%;">Entity type</th>
+        <th style="width: 20%;">Sensitivity</th>
+        <th style="width: 26%; text-align: right;">Confidence</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for f in group.findings %}
+      {% set sens_meta = {"HIGH": {"text":"#c2410c","surface":"#ffedd5"}, "MEDIUM": {"text":"#a16207","surface":"#fef9c3"}, "LOW": {"text":"#1d4ed8","surface":"#dbeafe"}}.get(f.sensitivity, {"text":"#6b7280","surface":"#f3f4f6"}) %}
+      <tr>
+        <td><span class="mono">{{ f.field }}</span></td>
+        <td>
+          <span style="background:#f3f4f6; padding: 1pt 5pt; border-radius: 2pt; font-size: 7.5pt; font-family: 'Courier New', Courier, monospace;">
+            {{ f.entity_type }}
+          </span>
+        </td>
+        <td>
+          <span class="sensitivity-pill"
+                style="color: {{ sens_meta.text }}; background: {{ sens_meta.surface }};">
+            {{ f.sensitivity }}
+          </span>
+        </td>
+        <td style="text-align: right;" class="mono">{{ "%.2f"|format(f.confidence) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endfor %}
+{% endif %}
+
+</body>
+</html>

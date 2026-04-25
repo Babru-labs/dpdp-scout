@@ -1,6 +1,6 @@
-# CLAUDE.md
+# CLAUDE.md — DPDP Scout Backend
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+_See [/CLAUDE.md](/CLAUDE.md) for product context, roadmap, and business decisions._
 
 ## Platform Notes
 
@@ -11,6 +11,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 ```bash
+# Start Postgres (Docker)
+docker compose up -d db
+
+# Apply migrations (first time, or after pulling new migrations)
+alembic upgrade head
+
 # Install dependencies
 pip install -r requirements.txt
 python -m spacy download en_core_web_sm
@@ -34,7 +40,7 @@ black .
 
 ## Architecture
 
-**DPDP Scout** is a compliance scanner that discovers personal data in AWS, classifies Indian PII, and maps findings to DPDP Act violations. The pipeline flows through three layers:
+The scan pipeline flows through three layers:
 
 ### Scan Pipeline (`app/compliance/orchestrator.py`)
 Five-step workflow: discover data stores → sample fields → classify PII → evaluate DPDP rules → score and return `ScanReport`. The orchestrator is the central coordinator; it calls the scanner, classifier, and rules engine in sequence.
@@ -53,17 +59,26 @@ Detection threshold: ≥30% match rate AND ≥50% confidence.
 Seven DPDP Act rules (R1–R6 + scoring), each mapping to a specific section of the Act. Severity: CRITICAL (−25 pts), HIGH (−10), MEDIUM (−3), LOW (−1). Score starts at 100; grade is A–F. R2 (public store + PII) is the only CRITICAL rule.
 
 ### API Layer (`app/api/main.py`)
-Eight FastAPI endpoints (v0.3.0). Scans are kicked off via `POST /api/scans`, run in a `BackgroundTask`, and polled via `GET /api/scans/{scan_id}`. All state is persisted to Postgres. The Pydantic request/response models live in the same file.
+Nine FastAPI endpoints (v0.4.0). Scans are kicked off via `POST /api/scans`, run in a `BackgroundTask`, and polled via `GET /api/scans/{scan_id}`. All state is persisted to Postgres. The Pydantic request/response models live in the same file.
 
 Endpoints:
-- `POST /api/connections` — register a cross-account IAM role; returns external_id + CFN template URL
-- `GET  /api/connections` — list connections for the default org
-- `GET  /api/connections/{id}/verify` — test AssumeRole + GetCallerIdentity
-- `GET  /api/connections/{id}/cloudformation` — serve the CFN YAML template
-- `POST /api/scans` — kick off a scan (connection_id required)
-- `GET  /api/scans/{id}` — get scan status + full results
-- `GET  /api/scans` — list scans for the default org
-- `GET  /api/health` — liveness check
+- `POST   /api/connections` — register a cross-account IAM role; returns external_id + CFN template URL
+- `GET    /api/connections` — list connections for the default org
+- `GET    /api/connections/{id}` — single connection + embedded scan history (cap 50); returns `role_arn`, `created_at`, `scans[]`
+- `POST   /api/connections/{id}/verify` — test AssumeRole + GetCallerIdentity
+- `DELETE /api/connections/{id}` — soft-delete (sets `deleted_at`); scan history preserved
+- `GET    /api/connections/{id}/cloudformation` — serve the CFN YAML template
+- `POST   /api/scans` — kick off a scan (connection_id required)
+- `GET    /api/scans/{id}` — get scan status + full results
+- `GET    /api/scans` — list scans for the default org
+- `GET    /api/scans/{id}/pdf` — generate + stream PDF compliance report (completed scans only); returns `application/pdf` with `Content-Disposition: attachment`
+- `GET    /api/health` — liveness check
+
+### PDF Report Generation (`app/reports/`)
+- `scan_report.py`: `generate_scan_pdf(scan: dict) -> bytes` — renders Jinja2 template → xhtml2pdf (ReportLab-based, pure Python)
+- `templates/scan_report.html`: Cover page (score block, stats grid, metadata), Compliance Gaps section, PII Findings section, per-page footer via xhtml2pdf `@frame`
+- **xhtml2pdf CSS constraints**: No `em` units (crashes `int()` in ReportLab) — use `pt`. No `display:inline-block`. No `float:right` inside tables. No spacer `<td>` that inherits `padding` wider than the cell's explicit width (causes negative `availWidth`). Stick to `pt`/`cm` units and simple table layouts.
+- PDF generation is offloaded to a thread via `asyncio.to_thread()` (same pattern as scan orchestrator) to keep the FastAPI event loop unblocked.
 
 ### Database Layer (`app/db/`, `app/models/`, `alembic/`)
 PostgreSQL via SQLAlchemy async (asyncpg). Two Alembic migrations shipped:
@@ -103,7 +118,7 @@ Verified performance (20 PII rows, S3 + DynamoDB, ap-south-1):
 - **No auth**: all endpoints are unauthenticated (single default org).
 - **RDS sampling is metadata-only**: actual table-row sampling is not implemented.
 - **No Parquet/Avro parsing** for S3 objects — only structured text/CSV.
-- Production deployment needs Celery/Arq replacing `BackgroundTasks`.
+- **BackgroundTasks, not Celery**: scans run in `asyncio.to_thread()` via FastAPI BackgroundTasks. Production should migrate to Celery/Arq; do not add Redis to dev.
 
 ## Environment
 
