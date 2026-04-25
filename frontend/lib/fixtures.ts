@@ -1,4 +1,4 @@
-import type { ScanComplete } from "./api";
+import type { Connection, ScanComplete, ScanListItem } from "./api";
 
 export const DEMO_SCAN: ScanComplete = {
   scan_id: "019dc3cc-f62f-7b26-82b4-77eb62e28b5e",
@@ -79,3 +79,93 @@ export const DEMO_SCAN: ScanComplete = {
   ],
   errors: [],
 };
+
+export const DEMO_CONNECTION_LIST: Connection[] = [
+  {
+    connection_id: "019dc3cc-f62f-7b26-82b4-77eb62e28b5a",
+    name: "Prod — ap-south-1",
+    external_id: "abc123def456ghi789jkl012mno345pqr678stu9",
+    region: "ap-south-1",
+    status: "verified",
+    verified_at: "2026-04-24T12:00:00.000Z",
+    last_scanned_at: "2026-04-25T08:42:10.000Z",
+    launch_stack_url: null,
+  },
+  {
+    connection_id: "019dc3cc-f62f-7b26-82b4-77eb62e28b5b",
+    name: "Staging — ap-south-1",
+    external_id: "xyz789abc012def345ghi678jkl901mno234pqr5",
+    region: "ap-south-1",
+    status: "verified",
+    verified_at: "2026-04-23T09:00:00.000Z",
+    last_scanned_at: "2026-04-24T14:15:00.000Z",
+    launch_stack_url: null,
+  },
+  {
+    connection_id: "019dc3cc-f62f-7b26-82b4-77eb62e28b5c",
+    name: "Dev — us-east-1",
+    external_id: "mno345pqr678stu901vwx234yza567bcd890efg1",
+    region: "us-east-1",
+    status: "pending",
+    verified_at: null,
+    last_scanned_at: null,
+    launch_stack_url: null,
+  },
+  {
+    connection_id: "019dc3cc-f62f-7b26-82b4-77eb62e28b5d",
+    name: "Legacy — ap-south-1",
+    external_id: "pqr678stu901vwx234yza567bcd890efg123hij4",
+    region: "ap-south-1",
+    status: "failed",
+    verified_at: null,
+    last_scanned_at: null,
+    launch_stack_url: null,
+  },
+];
+
+export const DEMO_SCAN_LIST: ScanListItem[] = [
+  {
+    scan_id: "019dc3cc-f62f-7b26-82b4-77eb62e28b5e",
+    status: "complete",
+    started_at: "2026-04-25T08:42:10.000Z",
+    connection_name: "Prod — ap-south-1",
+    compliance_score: 77,
+    compliance_grade: "B",
+    findings_count: 12,
+    gaps_count: 3,
+    duration_seconds: 8.4,
+  },
+  {
+    scan_id: "019dc3cc-f62f-7b26-82b4-77eb62e28b5f",
+    status: "complete",
+    started_at: "2026-04-24T14:15:00.000Z",
+    connection_name: "Staging — ap-south-1",
+    compliance_score: 91,
+    compliance_grade: "A",
+    findings_count: 4,
+    gaps_count: 1,
+    duration_seconds: 11.2,
+  },
+  {
+    scan_id: "019dc3cc-f62f-7b26-82b4-77eb62e28b60",
+    status: "running",
+    started_at: "2026-04-25T09:01:30.000Z",
+    connection_name: "Dev — us-east-1",
+    compliance_score: null,
+    compliance_grade: null,
+    findings_count: 0,
+    gaps_count: 0,
+    duration_seconds: null,
+  },
+  {
+    scan_id: "019dc3cc-f62f-7b26-82b4-77eb62e28b61",
+    status: "failed",
+    started_at: "2026-04-23T22:05:45.000Z",
+    connection_name: "Legacy — ap-south-1",
+    compliance_score: null,
+    compliance_grade: null,
+    findings_count: 0,
+    gaps_count: 0,
+    duration_seconds: null,
+  },
+];

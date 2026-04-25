@@ -1,7 +1,7 @@
-const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
+  const res = await fetch(`${API_BASE}${path}`, {
     headers: { "Content-Type": "application/json", ...init?.headers },
     ...init,
   });
@@ -18,7 +18,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export type ConnectionCreated = {
   connection_id: string;
-  role_arn: string;
+  name: string | null;
   external_id: string;
   region: string;
   cloudformation_url: string;
@@ -27,8 +27,11 @@ export type ConnectionCreated = {
 
 export type Connection = {
   connection_id: string;
-  role_arn: string;
+  name: string | null;
+  external_id: string;
   region: string;
+  status: "verified" | "pending" | "failed";
+  verified_at: string | null;
   last_scanned_at: string | null;
   launch_stack_url: string | null;
 };
@@ -49,8 +52,12 @@ export type ScanListItem = {
   scan_id: string;
   status: "running" | "complete" | "failed";
   started_at: string;
+  connection_name: string | null;
   compliance_score: number | null;
   compliance_grade: string | null;
+  findings_count: number;
+  gaps_count: number;
+  duration_seconds: number | null;
 };
 
 export type Finding = {
@@ -117,7 +124,7 @@ export const api = {
   health: () => request<{ status: string; time: string }>("/api/health"),
 
   connections: {
-    create: (body: { role_arn: string; region: string }) =>
+    create: (body: { name?: string; region?: string }) =>
       request<ConnectionCreated>("/api/connections", {
         method: "POST",
         body: JSON.stringify(body),
@@ -125,10 +132,14 @@ export const api = {
 
     list: () => request<Connection[]>("/api/connections"),
 
-    verify: (id: string) =>
-      request<VerifyResult>(`/api/connections/${id}/verify`),
+    verify: (id: string, body: { role_arn: string }) =>
+      request<VerifyResult>(`/api/connections/${id}/verify`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
 
-    cloudformationUrl: (id: string) => `${BASE}/api/connections/${id}/cloudformation`,
+    cloudformationUrl: (id: string) =>
+      `${API_BASE}/api/connections/${id}/cloudformation`,
   },
 
   scans: {
