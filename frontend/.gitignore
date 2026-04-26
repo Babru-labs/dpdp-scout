@@ -44,3 +44,4 @@ next-env.d.ts
 # Leading / scopes the pattern to this directory; does not affect public/ or app/
 /*.png
 /*.mjs
+!demo_walkthrough.mjs
