@@ -13,6 +13,12 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import List, Optional
 
+from app.classifiers.indian_recognizers import (
+    CHILDRENS_DATA_ENTITIES,
+    HEALTH_ENTITIES,
+    PAYMENT_CARD_ENTITIES,
+    PROTECTED_CHARACTERISTIC_ENTITIES,
+)
 from app.scanners.base import ScanFinding, DataStore, DataStoreType
 
 
@@ -62,6 +68,10 @@ class DPDPRulesEngine:
         gaps.extend(self._rule_unencrypted_personal_data(findings))
         gaps.extend(self._rule_public_exposure(findings))
         gaps.extend(self._rule_sensitive_data_safeguards(findings))
+        gaps.extend(self._rule_health_data_safeguards(findings))
+        gaps.extend(self._rule_protected_characteristic_data(findings))
+        gaps.extend(self._rule_childrens_data(findings))
+        gaps.extend(self._rule_payment_card_storage(findings))
         gaps.extend(self._rule_orphan_data_stores(findings, data_stores))
         gaps.extend(self._rule_cross_border_location(findings))
         gaps.extend(self._rule_no_encryption_at_rest(data_stores, findings))
@@ -81,10 +91,16 @@ class DPDPRulesEngine:
     ) -> List[DPDPGap]:
         affected = [
             f for f in findings
-            if f.data_store.is_encrypted is False and f.sensitivity in ("HIGH", "MEDIUM")
+            if f.data_store.is_encrypted is False
+            and f.sensitivity in ("SENSITIVE_PERSONAL", "HIGH", "MEDIUM")
         ]
         if not affected:
             return []
+
+        # Bump to CRITICAL when any DPDP "sensitive personal data" category
+        # (health, biometric, financial-with-credentials, etc.) is involved.
+        has_sensitive_personal = any(f.sensitivity == "SENSITIVE_PERSONAL" for f in affected)
+        gap_severity = Severity.CRITICAL if has_sensitive_personal else Severity.HIGH
 
         stores = sorted({f.data_store.display_name for f in affected})
         return [DPDPGap(
@@ -97,7 +113,7 @@ class DPDPRulesEngine:
                 "'reasonable security safeguards' to prevent personal data breaches."
             ),
             dpdp_citation="DPDP Act 2023, Section 8(4); DPDP Rules 2025, Rule 6",
-            severity=Severity.HIGH,
+            severity=gap_severity,
             affected_resources=stores,
             remediation=(
                 "Enable encryption at rest for the affected stores. For S3: enable "
@@ -192,6 +208,262 @@ class DPDPRulesEngine:
         )]
 
     # ------------------------------------------------------------------
+    # Rule: Health data triggers DPDP Section 8 sensitive-personal-data
+    # safeguards. The unencrypted / public-exposure rules above will already
+    # bump to CRITICAL when those conditions hold for SENSITIVE_PERSONAL
+    # data; this rule fires regardless to surface the health-specific duties.
+    # ------------------------------------------------------------------
+    def _rule_health_data_safeguards(
+        self, findings: List[ScanFinding]
+    ) -> List[DPDPGap]:
+        health_findings = [f for f in findings if f.entity_type in HEALTH_ENTITIES]
+        if not health_findings:
+            return []
+
+        stores = sorted({f.data_store.display_name for f in health_findings})
+        entity_types = sorted({f.entity_type for f in health_findings})
+        return [DPDPGap(
+            rule_id="DPDP-HEALTH-01",
+            title="Health data detected -- DPDP Section 8 sensitive personal data obligations apply",
+            description=(
+                f"Health-related personal data was detected in {len(stores)} data "
+                f"stores across {len(entity_types)} entity types ({', '.join(entity_types)}). "
+                "Under the DPDP Act 2023, health data attracts heightened safeguards "
+                "as a Data Fiduciary obligation under Section 8 (security safeguards) "
+                "and Section 4 (lawful purpose). Where the draft Digital Information "
+                "Security in Healthcare Act (DISHA) applies, sector-specific duties "
+                "are additional, including consent, access controls, and breach "
+                "notification timelines tighter than DPDP's general 72-hour rule."
+            ),
+            dpdp_citation=(
+                "DPDP Act 2023, Sections 4 (lawful purpose), 8 (data fiduciary "
+                "duties); DPDP Rules 2025, Rule 6 (security safeguards); DISHA (draft) "
+                "where applicable."
+            ),
+            severity=Severity.HIGH,
+            affected_resources=stores,
+            remediation=(
+                "(1) Encryption at rest and in transit for every store containing "
+                "health data. (2) Access logging with per-record audit trail; "
+                "review logs at least monthly. (3) Purpose limitation: document the "
+                "specific clinical or administrative purpose for each field; remove "
+                "fields whose purpose has lapsed. (4) Retention review: align with "
+                "MoHFW guidelines and your DPCO/DPB consent terms. (5) Sub-processor "
+                "register: any cloud, analytics, or AI vendor processing this data "
+                "must be listed and contractually bound."
+            ),
+            evidence={
+                "finding_count": len(health_findings),
+                "entity_types": entity_types,
+                "stores": stores,
+            },
+        )]
+
+    # ------------------------------------------------------------------
+    # Rule: Protected-characteristic data (caste, religion, sexual
+    # orientation, political affiliation, trade union membership). DPDP
+    # Section 8(4) heightened safeguards apply, and storing this data
+    # creates direct discrimination risk under Article 15 of the
+    # Constitution. The rule fires regardless of encryption / public-access
+    # state — those rules will additionally bump to CRITICAL via the
+    # SENSITIVE_PERSONAL tier when they apply.
+    # ------------------------------------------------------------------
+    def _rule_protected_characteristic_data(
+        self, findings: List[ScanFinding]
+    ) -> List[DPDPGap]:
+        protected = [f for f in findings if f.entity_type in PROTECTED_CHARACTERISTIC_ENTITIES]
+        if not protected:
+            return []
+
+        stores = sorted({f.data_store.display_name for f in protected})
+        entity_types = sorted({f.entity_type for f in protected})
+        return [DPDPGap(
+            rule_id="DPDP-PROTECTED-CHAR-01",
+            title=(
+                "Protected-characteristic data detected -- discrimination "
+                "risk; DPDP heightened safeguards and strict purpose "
+                "limitation required"
+            ),
+            description=(
+                "Data revealing caste, religion, sexual orientation, political "
+                "affiliation, or trade union membership has been detected. "
+                "Under DPDP Act 2023, this data falls within the heightened-"
+                "safeguard scope of Section 8(4) regardless of whether it is "
+                "technically classified as 'sensitive personal data.' Storing "
+                "this data creates discrimination risk under Article 15 of "
+                "the Constitution of India, which prohibits discrimination on "
+                "grounds of religion, race, caste, sex, and place of birth -- "
+                "and creates direct legal exposure if the data is used "
+                "(intentionally or via algorithmic inference) to deny "
+                "services, employment, credit, housing, or insurance.\n\n"
+                f"Affected entity types in this scan: {', '.join(entity_types)} "
+                f"across {len(stores)} data store(s)."
+            ),
+            dpdp_citation=(
+                "DPDP Act 2023, Section 4 (lawful purpose), Section 8 (data "
+                "fiduciary duties), Section 8(4) (security safeguards); DPDP "
+                "Rules 2025, Rule 6; Constitution of India, Article 15; "
+                "Transgender Persons (Protection of Rights) Act 2019 §4 "
+                "(where gender-identity data is involved)."
+            ),
+            severity=Severity.HIGH,
+            affected_resources=stores,
+            remediation=(
+                "(1) Purpose limitation (DPDP S.4): collection must serve a "
+                "specific, narrow, lawful purpose stated to the Data Principal "
+                "at consent. Generic 'analytics' or 'personalization' is not "
+                "sufficient.\n"
+                "(2) Access controls: restrict to roles with documented need. "
+                "Log every read.\n"
+                "(3) Encryption at rest (DPDP Rule 6) -- non-negotiable.\n"
+                "(4) Retention review: justify retention beyond the original "
+                "purpose, or delete.\n"
+                "(5) Algorithmic-decision audit: if any model, score, or rule "
+                "consumes this column, document the lawful basis and bias-"
+                "test outcomes.\n"
+                "(6) Where applicable, the Transgender Persons (Protection of "
+                "Rights) Act 2019 imposes additional duties for gender-"
+                "identity data."
+            ),
+            evidence={
+                "finding_count": len(protected),
+                "entity_types": entity_types,
+                "stores": stores,
+            },
+        )]
+
+    # ------------------------------------------------------------------
+    # Rule: Children's data triggers DPDP Section 9 obligations
+    # (verifiable parental consent, ban on tracking / behavioral
+    # monitoring / targeted advertising, detrimental processing
+    # prohibition). Triggered only by IND_CHILDRENS_DATA, not IND_DOB —
+    # an adult's DOB does not invoke Section 9.
+    # ------------------------------------------------------------------
+    def _rule_childrens_data(
+        self, findings: List[ScanFinding]
+    ) -> List[DPDPGap]:
+        kids = [f for f in findings if f.entity_type in CHILDRENS_DATA_ENTITIES]
+        if not kids:
+            return []
+
+        stores = sorted({f.data_store.display_name for f in kids})
+        return [DPDPGap(
+            rule_id="DPDP-CHILDREN-01",
+            title=(
+                "Children's data detected -- DPDP Section 9 verifiable "
+                "parental consent and tracking ban apply"
+            ),
+            description=(
+                "Data pertaining to data principals under 18 years of age "
+                "has been detected. DPDP Act 2023 Section 9 imposes "
+                "specific obligations on Data Fiduciaries processing "
+                "children's data:\n\n"
+                "- Verifiable parental consent (Section 9(1)) -- consent "
+                "must be obtained from the parent or lawful guardian using "
+                "a verifiable mechanism (e.g., government ID-linked "
+                "verification, video KYC, verified credit card). Self-"
+                "declaration of guardian status is not sufficient.\n"
+                "- Prohibition on tracking, behavioral monitoring, and "
+                "targeted advertising directed at children (Section 9(3)) "
+                "-- regardless of consent, these activities are banned for "
+                "child data principals.\n"
+                "- Detrimental processing prohibition (Section 9(2)) -- no "
+                "processing that is likely to cause detriment to the child.\n"
+                "- Significant Data Fiduciary additional duties (Section 10) "
+                "where applicable."
+            ),
+            dpdp_citation=(
+                "DPDP Act 2023, Section 9 (processing of personal data of "
+                "children), Section 10 (significant data fiduciaries), "
+                "Section 8(4) (security safeguards); DPDP Rules 2025 Rule 10 "
+                "(verifiable consent for children's data); Juvenile Justice "
+                "(Care and Protection of Children) Act 2015 §74 (where "
+                "applicable to identifying information of children in "
+                "conflict with law or in need of care)."
+            ),
+            severity=Severity.HIGH,
+            affected_resources=stores,
+            remediation=(
+                "(1) Audit the consent collection mechanism for "
+                "verifiability -- self-declaration is not enough.\n"
+                "(2) Confirm no tracking SDKs, analytics, or advertising "
+                "pixels are attached to data flows containing this data.\n"
+                "(3) Confirm purpose limitation: processing must be "
+                "necessary for the service and not for profiling.\n"
+                "(4) Encryption at rest and access controls (DPDP S.8(4), "
+                "Rule 6).\n"
+                "(5) Retention review: delete when service relationship "
+                "ends or when the child reaches majority and re-consents."
+            ),
+            evidence={
+                "finding_count": len(kids),
+                "stores": stores,
+            },
+        )]
+
+    # ------------------------------------------------------------------
+    # Rule: Payment card data triggers RBI Card Storage Framework + PCI-DSS
+    # restrictions. CVV is the high-severity case — storing CVV at all is
+    # a per-se PCI-DSS / RBI violation (post-authorization). Card numbers
+    # alone are MEDIUM (some tokenization use-cases are permitted).
+    # ------------------------------------------------------------------
+    def _rule_payment_card_storage(
+        self, findings: List[ScanFinding]
+    ) -> List[DPDPGap]:
+        card_findings = [f for f in findings if f.entity_type in PAYMENT_CARD_ENTITIES]
+        if not card_findings:
+            return []
+
+        has_cvv = any(f.entity_type == "IND_CVV" for f in card_findings)
+        gap_severity = Severity.HIGH if has_cvv else Severity.MEDIUM
+
+        stores = sorted({f.data_store.display_name for f in card_findings})
+        entity_types = sorted({f.entity_type for f in card_findings})
+        return [DPDPGap(
+            rule_id="DPDP-PAYMENT-01",
+            title=(
+                "Payment card data detected -- RBI / PCI-DSS storage restrictions apply"
+            ),
+            description=(
+                f"Payment card data was detected in {len(stores)} data stores "
+                f"across {len(entity_types)} entity types ({', '.join(entity_types)}). "
+                "Under RBI's Card Storage Framework (Circular dated March 2022), "
+                "merchants and aggregators may not store actual card numbers "
+                "except for narrow tokenisation use-cases authorised by the "
+                "card networks. CVV / CVC / CV2 must NEVER be stored or logged "
+                "after authorisation, under any circumstances. The DPDP Act "
+                "treats financial data as personal data triggering Section 8 "
+                "Data Fiduciary duties; PCI-DSS Requirement 3.2 imposes the "
+                "specific CVV-no-storage rule."
+            ),
+            dpdp_citation=(
+                "DPDP Act 2023, Section 8 (data fiduciary duties); RBI Circular "
+                "DPSS.CO.PD.No.1810/02.14.008/2021-22 (Card Storage Framework); "
+                "PCI-DSS v4.0 Requirement 3.2 (no CVV storage post-authorization)."
+            ),
+            severity=gap_severity,
+            affected_resources=stores,
+            remediation=(
+                "(1) Immediately purge any stored CVV/CVC/CV2 values — these "
+                "are non-storable post-authorization without exception. "
+                "(2) Replace stored card numbers with network tokens "
+                "(Visa Token Service, Mastercard MDES, RuPay tokenization). "
+                "(3) Re-scope your PCI-DSS environment: any system handling "
+                "PAN + CVV is in scope; tokenised systems can often be "
+                "de-scoped. (4) If you must store PANs for refunds, isolate "
+                "in a dedicated CDE with HSM-backed encryption. (5) Brief "
+                "your acquiring bank — RBI penalties for non-compliance are "
+                "material."
+            ),
+            evidence={
+                "finding_count": len(card_findings),
+                "entity_types": entity_types,
+                "stores": stores,
+                "cvv_present": has_cvv,
+            },
+        )]
+
+    # ------------------------------------------------------------------
     # Rule: Data stores with unknown purpose / orphaned
     # ------------------------------------------------------------------
     def _rule_orphan_data_stores(
@@ -245,10 +517,15 @@ class DPDPRulesEngine:
         non_indian = [
             f for f in findings
             if f.data_store.region and f.data_store.region not in indian_regions
-            and f.sensitivity in ("HIGH", "MEDIUM")
+            and f.sensitivity in ("SENSITIVE_PERSONAL", "HIGH", "MEDIUM")
         ]
         if not non_indian:
             return []
+
+        # Sensitive-personal data (health, biometric, etc.) crossing borders is
+        # the highest-risk variant of this rule. Bump severity accordingly.
+        has_sensitive_personal = any(f.sensitivity == "SENSITIVE_PERSONAL" for f in non_indian)
+        gap_severity = Severity.CRITICAL if has_sensitive_personal else Severity.MEDIUM
 
         regions_used = sorted({f.data_store.region for f in non_indian if f.data_store.region})
         stores = sorted({f.data_store.display_name for f in non_indian})
@@ -264,7 +541,7 @@ class DPDPRulesEngine:
                 "requirements (e.g., RBI data localization for payments)."
             ),
             dpdp_citation="DPDP Act 2023, Section 16; DPDP Rules 2025, Rule 14",
-            severity=Severity.MEDIUM,
+            severity=gap_severity,
             affected_resources=stores,
             remediation=(
                 "(1) Document the legal basis for each cross-border transfer. (2) Check "

@@ -30,6 +30,9 @@
   --color-severity-medium-surface: var(--severity-medium-surface);
   --color-severity-low: var(--severity-low);
   --color-severity-low-surface: var(--severity-low-surface);
+  /* Sensitivity tier (entity-level) — distinct from gap severity. */
+  --color-sensitivity-sensitive-personal: var(--sensitivity-sensitive-personal);
+  --color-sensitivity-sensitive-personal-surface: var(--sensitivity-sensitive-personal-surface);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -115,6 +118,11 @@
   --severity-medium-surface: var(--grade-c-surface);
   --severity-low: var(--grade-b);
   --severity-low-surface: var(--grade-b-surface);
+
+  /* Entity-level sensitivity tier above HIGH — DPDP "sensitive personal data".
+     Darker red than --severity-high so it visually outranks HIGH at a glance. */
+  --sensitivity-sensitive-personal: oklch(0.35 0.18 27);
+  --sensitivity-sensitive-personal-surface: oklch(0.95 0.04 27);
 
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);

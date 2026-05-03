@@ -9,12 +9,25 @@ import type { LucideIcon } from "lucide-react";
 type SortKey = "store" | "field" | "entity_type" | "sensitivity" | "confidence";
 type SortDir = "asc" | "desc";
 
-const SENSITIVITY_RANK: Record<string, number> = { HIGH: 3, MEDIUM: 2, LOW: 1 };
+const SENSITIVITY_RANK: Record<string, number> = {
+  SENSITIVE_PERSONAL: 4,
+  HIGH: 3,
+  MEDIUM: 2,
+  LOW: 1,
+};
 
 const SENSITIVITY_CLASSES: Record<string, string> = {
-  HIGH:   "text-severity-high bg-severity-high-surface",
-  MEDIUM: "text-severity-medium bg-severity-medium-surface",
-  LOW:    "text-severity-low bg-severity-low-surface",
+  SENSITIVE_PERSONAL: "text-sensitivity-sensitive-personal bg-sensitivity-sensitive-personal-surface",
+  HIGH:               "text-severity-high bg-severity-high-surface",
+  MEDIUM:             "text-severity-medium bg-severity-medium-surface",
+  LOW:                "text-severity-low bg-severity-low-surface",
+};
+
+const SENSITIVITY_LABELS: Record<string, string> = {
+  SENSITIVE_PERSONAL: "Sensitive Personal",
+  HIGH:               "High",
+  MEDIUM:             "Medium",
+  LOW:                "Low",
 };
 
 const STORE_ICON: Record<string, LucideIcon> = {
@@ -80,6 +93,7 @@ export function FindingsTable({ findings }: { findings: Finding[] }) {
           className="h-7 rounded border border-border bg-background px-2 text-xs text-foreground"
         >
           <option value="all">All sensitivities</option>
+          <option value="SENSITIVE_PERSONAL">Sensitive Personal</option>
           <option value="HIGH">High</option>
           <option value="MEDIUM">Medium</option>
           <option value="LOW">Low</option>
@@ -150,7 +164,7 @@ export function FindingsTable({ findings }: { findings: Finding[] }) {
                       sensClass
                     )}
                   >
-                    {f.sensitivity}
+                    {SENSITIVITY_LABELS[f.sensitivity] ?? f.sensitivity}
                   </span>
                 </td>
                 {/* Confidence */}
