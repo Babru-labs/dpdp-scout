@@ -21,14 +21,16 @@ from typing import List, Optional
 import pytest
 
 from app.classifiers.classifier import PIIClassifier
+from app.classifiers.validators import gstin_check_digit, verhoeff_check_digit
 
 
 # ---------------------------------------------------------------------------
-# Module-scoped classifier — spaCy load is slow; share across all tests
+# Module-scoped classifier comes from conftest.py as `pii_classifier`.
+# We alias it locally as `clf` so existing test signatures stay unchanged.
 # ---------------------------------------------------------------------------
 @pytest.fixture(scope="module")
-def clf() -> PIIClassifier:
-    return PIIClassifier(confidence_threshold=0.5)
+def clf(pii_classifier) -> PIIClassifier:
+    return pii_classifier
 
 
 # ---------------------------------------------------------------------------
@@ -44,14 +46,15 @@ class AccCase:
 
 
 # --- IND_AADHAAR samples ---
-_AADHAAR_SPACES = [
-    "2345 6789 1234", "3456 7890 1235", "4567 8901 2346",
-    "5678 9012 3457", "6789 0123 4568", "7890 1234 5679",
-    "8901 2345 6780", "9012 3456 7891", "2468 1357 9080",
-    "3579 2468 1089",
+# Synthetic, Verhoeff-valid. Check digits computed from fixed 11-digit prefixes
+# at module load — guarantees self-consistency with the validator.
+_AADHAAR_PREFIXES_11 = [
+    "23456789012", "34567890123", "45678901234", "56789012345", "67890123456",
+    "78901234567", "89012345678", "90123456789", "24681357907", "35792468108",
 ]
+_AADHAAR_NOSEP = [p + str(verhoeff_check_digit(p)) for p in _AADHAAR_PREFIXES_11]
+_AADHAAR_SPACES = [f"{a[:4]} {a[4:8]} {a[8:]}" for a in _AADHAAR_NOSEP]
 _AADHAAR_HYPHENS = [s.replace(" ", "-") for s in _AADHAAR_SPACES]
-_AADHAAR_NOSEP = [s.replace(" ", "") for s in _AADHAAR_SPACES]
 
 # --- IND_PAN samples ---
 _PAN = [
@@ -80,12 +83,16 @@ _PHONE_BARE = ["9876543210", "8765432109", "7654321098", "6543210987",
                "9567890123", "8678901234"]
 
 # --- IND_GSTIN samples ---
-_GSTIN = [
-    "27ABCDE1234F1Z5", "07AAGCB5575C1ZX", "29ABCDE5678G2Z4",
-    "19PQRST9012H3Z3", "33MNOPB3456L4Z2", "09XYZCE1234K5Z1",
-    "24HIJKH2345N6Z6", "06LMNOC6789P7Z7", "36QRSTU1234Q8Z8",
-    "22VWXYA5678R9Z9",
+# Synthetic, GSTN-checksum-valid. Check char computed from fixed 14-char
+# prefixes (state code + 5-letter PAN owner + 4 digits + entity letter +
+# entity num + 'Z') at module load.
+_GSTIN_PREFIXES_14 = [
+    "27ABCDE1234F1Z", "07AAGCB5575C1Z", "29ABCDE5678G2Z",
+    "19PQRST9012H3Z", "33MNOPB3456L4Z", "09XYZCE1234K5Z",
+    "24HIJKH2345N6Z", "06LMNOC6789P7Z", "36QRSTU1234Q8Z",
+    "22VWXYA5678R9Z",
 ]
+_GSTIN = [p + gstin_check_digit(p) for p in _GSTIN_PREFIXES_14]
 
 # --- IND_IFSC samples ---
 _IFSC = [
@@ -115,6 +122,157 @@ _PASSPORT = [
     "A1234567", "B2345678", "C3456789", "E4567890", "G5678901",
     "J6789012", "K7890123", "L8901234", "M9012345", "N0123456",
 ]
+
+# --- Health batch ---
+
+# IND_ABHA_NUMBER — 14 digits, Verhoeff-valid. Computed from 13-digit prefixes.
+_ABHA_PREFIXES_13 = [
+    "1234567890101", "2345678901202", "3456789012303", "4567890123404",
+    "5678901234505", "6789012345606", "7890123456707", "8901234567808",
+    "9012345678909", "1357924681012",
+]
+_ABHA_NUMBERS = [p + str(verhoeff_check_digit(p)) for p in _ABHA_PREFIXES_13]
+
+# IND_ABHA_ADDRESS — username@{abdm,sbx}
+_ABHA_ADDRESSES = [
+    "rahul.sharma@abdm", "amit.kumar@abdm", "priya.patel@abdm",
+    "arjun.reddy@abdm", "nisha.singh@abdm", "vikram.gupta@sbx",
+    "ananya.iyer@abdm", "rohan.menon@abdm", "kavita.nair@sbx",
+    "sandeep.rao@abdm",
+]
+
+# IND_UHID — varied alphanumeric prefixed (a real customer would have many forms)
+_UHID = [
+    "UHID-A12345678", "MRN-B98765432", "MR-C45678901", "UHIDA1234567B",
+    "MRN12345678", "MR987654321", "UHID-X11122233", "MRN-Y22233344",
+    "UHID-Z33344455", "MR-Q44455566",
+]
+
+# IND_HFR_ID — 12 digits with hyphens (NHA Health Facility Registry)
+_HFR_ID = [
+    "1234-5678-9012", "2345-6789-0123", "3456-7890-1234", "4567-8901-2345",
+    "5678-9012-3456", "6789-0123-4567", "7890-1234-5678", "8901-2345-6789",
+    "9012-3456-7890", "0123-4567-8901",
+]
+
+# IND_HPR_ID — 14 digits as 4-4-4-2 with hyphens
+_HPR_ID = [
+    "1234-5678-9012-34", "2345-6789-0123-45", "3456-7890-1234-56",
+    "4567-8901-2345-67", "5678-9012-3456-78", "6789-0123-4567-89",
+    "7890-1234-5678-90", "8901-2345-6789-01", "9012-3456-7890-12",
+    "0123-4567-8901-23",
+]
+
+# IND_ICD10 — 4-char-with-period form (the high-confidence pattern)
+_ICD10 = [
+    "E11.9", "I10.0", "F33.1", "J44.0", "K35.80",
+    "M54.5", "N18.4", "C50.1", "G40.9", "B20.0",
+]
+
+# IND_PRESCRIPTION_RX — Rx-prefixed
+_PRESCRIPTION_RX = [
+    "Rx-A123456789", "RX-B234567890", "rx#C345678901", "Rx D456789012",
+    "RX:E567890123", "Rx-F678901234", "RX-G789012345", "rx-H890123456",
+    "Rx#J901234567", "RX K012345678",
+]
+
+# IND_INSURANCE_POLICY — mix of Star Health format and POLICY-prefixed
+_INSURANCE_POLICY = [
+    "P/123456/12/2024/123456", "P/234567/12/2024/234567", "P/345678/12/2024/345678",
+    "P/456789/12/2024/456789", "P/567890/12/2024/567890",
+    "POLICY-A123456789BCD", "POL-B234567890CDE", "POLICY#C345678901DEF",
+    "POL D456789012EFG", "POLICY-E567890123FGH",
+]
+
+
+# --- Finance batch A ---
+
+# IND_RUPAY — 81/82-prefixed Luhn-valid 16-digit numbers. Generated via
+# Luhn check digit so we never commit a real card number.
+def _luhn_cd(prefix: str) -> int:
+    """Compute Luhn check digit for a numeric prefix (test-helper)."""
+    cleaned = prefix
+    n = len(cleaned) + 1
+    parity = n % 2
+    total = 0
+    for i, ch in enumerate(cleaned):
+        d = int(ch)
+        if i % 2 == parity:
+            d *= 2
+            if d > 9:
+                d -= 9
+        total += d
+    return (10 - total % 10) % 10
+
+
+_RUPAY_PREFIXES_15 = [
+    "810000000000000", "811234567890123", "812345678901234", "813456789012345",
+    "814567890123456", "820000000000001", "821234567890123", "822345678901234",
+    "823456789012345", "824567890123456",
+]
+_RUPAY = [p + str(_luhn_cd(p)) for p in _RUPAY_PREFIXES_15]
+
+# IND_UPI_ID — VPAs across a spread of PSPs in IND_UPI_PSPS
+_UPI_ID = [
+    "rahul.sharma@phonepe", "amit.kumar@paytm", "priya.patel@oksbi",
+    "arjun@okhdfcbank", "nisha@okaxis", "vikram@ybl",
+    "ananya.iyer@ibl", "rohan@axisbank", "kavita@hdfcbank",
+    "sandeep@upi",
+]
+
+# IND_UAN — 12-digit Verhoeff-valid. Use prefixes starting with 1 to
+# guarantee no Aadhaar collision (Aadhaar regex requires [2-9] first).
+_UAN_PREFIXES_11 = [
+    "12345678901", "13456789012", "14567890123", "15678901234", "16789012345",
+    "17890123456", "18901234567", "19012345678", "11357924681", "12468135790",
+]
+_UAN = [p + str(verhoeff_check_digit(p)) for p in _UAN_PREFIXES_11]
+
+# IND_DEMAT — NSDL "IN"-prefix form. Strict pattern, no checksum.
+_DEMAT = [
+    "IN30001234567890", "IN30002345678901", "IN30003456789012",
+    "IN30004567890123", "IN30005678901234", "IN30006789012345",
+    "IN30007890123456", "IN30008901234567", "IN30009012345678",
+    "IN30010123456789",
+]
+
+# IND_CVV — 3-digit values (Amex 4-digit handled by separate test)
+_CVV = ["123", "456", "789", "234", "567", "890", "012", "345", "678", "901"]
+
+
+# --- Finance batch B ---
+
+# IND_CIN — public-record CINs (MCA filings; not personal data, safe to commit)
+_CIN = [
+    "L17110MH1973PLC019786",  # Reliance Industries
+    "L22210MH1995PLC084781",  # TCS
+    "L85110KA1981PLC013115",  # Infosys
+    "L01403MH1908PLC000020",  # Tata Steel
+    "L24239MH1968PLC014107",  # Asian Paints
+    "L65190MH1994PLC080618",  # HDFC Bank
+    "L24232MH1964PLC012869",  # Pidilite
+    "L65990MH1990PLC056347",  # Bajaj Finance
+    "L65191MH2004PLC148838",  # ICICI Securities
+    "L31900MH1945PLC004520",  # Bharat Forge
+]
+
+# IND_DIN — 8-digit synthetic
+_DIN = ["12345678", "23456789", "34567890", "45678901", "56789012",
+        "67890123", "78901234", "89012345", "90123456", "01234567"]
+
+# IND_TAN — 4 letters + 5 digits + 1 letter, structurally valid
+_TAN = ["BLRA12345C", "DELA23456D", "MUMB34567E", "BLRC45678F",
+        "DELC56789G", "MUMD67890H", "CHEN78901J", "HYDR89012K",
+        "KOLR90123L", "PUNE01234M"]
+
+# IND_MUTUAL_FUND_FOLIO — slash-separated form (highest-confidence pattern)
+_FOLIO = ["12345678/01", "23456789/02", "34567890/03", "45678901/04",
+          "56789012/05", "67890123/06", "78901234/07", "89012345/08",
+          "90123456/09", "01234567/10"]
+
+# IND_LIC_POLICY — 9-digit synthetic
+_LIC = ["123456789", "234567890", "345678901", "456789012", "567890123",
+        "678901234", "789012345", "890123456", "901234567", "012345678"]
 
 
 ACCURACY_CASES: List[AccCase] = [
@@ -160,6 +318,42 @@ ACCURACY_CASES: List[AccCase] = [
     # ---- DATE_TIME must NOT win over Indian PII ----
     AccCase("aadhaar_not_date_time",       "aadhaar_number", _AADHAAR_SPACES,        "IND_AADHAAR"),
     AccCase("phone_not_date_time",         "mobile",         _PHONE_PLUS91_SPACED_NUM, "IND_PHONE"),
+
+    # ---- Health batch ----
+    AccCase("abha_number_with_col",        "abha_number",    _ABHA_NUMBERS,          "IND_ABHA_NUMBER"),
+    AccCase("abha_number_no_col",          None,             _ABHA_NUMBERS,          "IND_ABHA_NUMBER"),
+    AccCase("abha_address_with_col",       "abha_address",   _ABHA_ADDRESSES,        "IND_ABHA_ADDRESS"),
+    AccCase("abha_address_no_col",         None,             _ABHA_ADDRESSES,        "IND_ABHA_ADDRESS"),
+    AccCase("uhid_with_col",               "patient_id",     _UHID,                  "IND_UHID"),
+    AccCase("hfr_id_with_col",             "facility_id",    _HFR_ID,                "IND_HFR_ID"),
+    AccCase("hpr_id_with_col",             "doctor_id",      _HPR_ID,                "IND_HPR_ID"),
+    AccCase("icd10_with_col",              "diagnosis",      _ICD10,                 "IND_ICD10"),
+    AccCase("icd10_no_col",                None,             _ICD10,                 "IND_ICD10"),
+    AccCase("prescription_rx_with_col",    "rx_no",          _PRESCRIPTION_RX,       "IND_PRESCRIPTION_RX"),
+    AccCase("insurance_policy_with_col",   "policy_no",      _INSURANCE_POLICY,      "IND_INSURANCE_POLICY"),
+
+    # ---- Finance batch A ----
+    AccCase("rupay_with_col",              "card_no",        _RUPAY,                 "IND_RUPAY"),
+    AccCase("rupay_no_col",                None,             _RUPAY,                 "IND_RUPAY"),
+    AccCase("upi_with_col",                "upi_id",         _UPI_ID,                "IND_UPI_ID"),
+    AccCase("upi_no_col",                  None,             _UPI_ID,                "IND_UPI_ID"),
+    AccCase("uan_with_col",                "uan_no",         _UAN,                   "IND_UAN"),
+    # No-col UAN is genuinely ambiguous with IND_HFR_ID (same 12-digit
+    # shape, HFR scored 0.9 vs UAN's invalidate_result-only 0.65). UAN
+    # detection requires column-name context. Documented limitation.
+    AccCase("demat_nsdl_with_col",         "demat_no",       _DEMAT,                 "IND_DEMAT"),
+    AccCase("demat_nsdl_no_col",           None,             _DEMAT,                 "IND_DEMAT"),
+    AccCase("cvv_with_col",                "cvv",            _CVV,                   "IND_CVV"),
+
+    # ---- Finance batch B ----
+    AccCase("cin_with_col",                "cin",            _CIN,                   "IND_CIN"),
+    AccCase("cin_no_col",                  None,             _CIN,                   "IND_CIN"),
+    AccCase("din_with_col",                "din",            _DIN,                   "IND_DIN"),
+    AccCase("tan_with_col",                "tan_no",         _TAN,                   "IND_TAN"),
+    AccCase("tan_no_col",                  None,             _TAN,                   "IND_TAN"),
+    AccCase("mf_folio_with_col",           "folio_no",       _FOLIO,                 "IND_MUTUAL_FUND_FOLIO"),
+    AccCase("mf_folio_no_col",             None,             _FOLIO,                 "IND_MUTUAL_FUND_FOLIO"),
+    AccCase("lic_with_col",                "lic_no",         _LIC,                   "IND_LIC_POLICY"),
 ]
 
 

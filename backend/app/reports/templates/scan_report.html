@@ -390,7 +390,7 @@ body {
     </thead>
     <tbody>
       {% for f in group.findings %}
-      {% set sens_meta = {"HIGH": {"text":"#c2410c","surface":"#ffedd5"}, "MEDIUM": {"text":"#a16207","surface":"#fef9c3"}, "LOW": {"text":"#1d4ed8","surface":"#dbeafe"}}.get(f.sensitivity, {"text":"#6b7280","surface":"#f3f4f6"}) %}
+      {% set sens_meta = {"SENSITIVE_PERSONAL": {"text":"#7f1d1d","surface":"#fee2e2","label":"Sensitive Personal"}, "HIGH": {"text":"#dc2626","surface":"#ffedd5","label":"High"}, "MEDIUM": {"text":"#a16207","surface":"#fef9c3","label":"Medium"}, "LOW": {"text":"#1d4ed8","surface":"#dbeafe","label":"Low"}}.get(f.sensitivity, {"text":"#6b7280","surface":"#f3f4f6","label":f.sensitivity}) %}
       <tr>
         <td><span class="mono">{{ f.field }}</span></td>
         <td>
@@ -401,7 +401,7 @@ body {
         <td>
           <span class="sensitivity-pill"
                 style="color: {{ sens_meta.text }}; background: {{ sens_meta.surface }};">
-            {{ f.sensitivity }}
+            {{ sens_meta.label }}
           </span>
         </td>
         <td style="text-align: right;" class="mono">{{ "%.2f"|format(f.confidence) }}</td>

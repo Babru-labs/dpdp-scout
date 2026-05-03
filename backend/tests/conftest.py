@@ -27,6 +27,45 @@ from sqlalchemy import select
 
 from app.models import Base, Organization, AWSConnection
 
+
+# ---------------------------------------------------------------------------
+# Recognizer / classifier fixtures (module-scoped — spaCy load is slow)
+# ---------------------------------------------------------------------------
+@pytest.fixture(scope="module")
+def analyzer_engine():
+    """Bare Presidio AnalyzerEngine with predefined + Indian recognizers.
+
+    Mirrors the build that classifier.py performs MINUS the date-stripping.
+    Use this for raw-recognizer tests that want to observe what each
+    recognizer does in isolation, including DATE_TIME spans.
+    """
+    from presidio_analyzer import AnalyzerEngine, RecognizerRegistry
+    from presidio_analyzer.nlp_engine import NlpEngineProvider
+
+    from app.classifiers.indian_recognizers import get_indian_recognizers
+
+    config = {
+        "nlp_engine_name": "spacy",
+        "models": [{"lang_code": "en", "model_name": "en_core_web_sm"}],
+    }
+    nlp_engine = NlpEngineProvider(nlp_configuration=config).create_engine()
+    registry = RecognizerRegistry()
+    registry.load_predefined_recognizers(nlp_engine=nlp_engine)
+    for r in get_indian_recognizers():
+        registry.add_recognizer(r)
+    return AnalyzerEngine(registry=registry, nlp_engine=nlp_engine)
+
+
+@pytest.fixture(scope="module")
+def pii_classifier():
+    """Production PIIClassifier (DOES strip DateRecognizer + DATE_TIME).
+
+    Use this for accuracy / column-level tests that should reflect what
+    runs in production scans.
+    """
+    from app.classifiers.classifier import PIIClassifier
+    return PIIClassifier(confidence_threshold=0.5)
+
 TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL",
     "postgresql+asyncpg://postgres:postgres@localhost:5432/dpdp_scout_test",

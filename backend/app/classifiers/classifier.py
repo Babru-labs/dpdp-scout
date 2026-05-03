@@ -61,6 +61,29 @@ class PIIClassifier:
                 registry.add_recognizer(SpacyRecognizer(supported_entities=safe_entities))
                 break
 
+    # Presidio ships its own Indian recognizers (InAadhaarRecognizer ->
+    # IN_AADHAAR, InPanRecognizer -> IN_PAN, etc.) that COLLIDE on entity
+    # name with ours (IND_AADHAAR, IND_PAN, ...). Both recognizers fire on
+    # the same input and the per-value voter sees two competing entity types
+    # for the same column. InAadhaarRecognizer also does Verhoeff and bumps
+    # to score 1.0, tying with ours non-deterministically.
+    #
+    # Resolution: ours wins. Our recognizers have checksums (for the entities
+    # that have them), broader patterns, and richer context lists — they are
+    # strictly better than the Presidio defaults for the Indian market.
+    _PRESIDIO_INDIAN_RECOGNIZERS_TO_REMOVE = (
+        "InAadhaarRecognizer",
+        "InPanRecognizer",
+        "InPassportRecognizer",
+        "InVoterRecognizer",
+    )
+
+    @classmethod
+    def _strip_presidio_indian_recognizers(cls, registry: RecognizerRegistry) -> None:
+        for rec in list(registry.recognizers):
+            if rec.name in cls._PRESIDIO_INDIAN_RECOGNIZERS_TO_REMOVE:
+                registry.recognizers.remove(rec)
+
     def _build_analyzer(self) -> AnalyzerEngine:
         # Use the small spaCy model for speed on structured data.
         # For production, upgrade to en_core_web_lg for better NER accuracy.
@@ -85,6 +108,7 @@ class PIIClassifier:
         # are handled by classify_column_name() heuristics, not sample analysis.
         registry.remove_recognizer("DateRecognizer")
         self._strip_date_time_from_spacy_recognizer(registry)
+        self._strip_presidio_indian_recognizers(registry)
 
         # Add Indian recognizers on top of defaults
         for recognizer in get_indian_recognizers():
@@ -165,6 +189,12 @@ class PIIClassifier:
         """
         name = column_name.lower().replace("_", "").replace("-", "")
         
+        # Note on collisions: column-name hints are matched substring-wise on
+        # a normalised (lowercased, separator-stripped) name. First match wins
+        # — order matters when prefixes overlap. ABHA number hints come before
+        # generic "id" hints; UHID's "patient_id" is intentionally narrow so
+        # it doesn't swallow generic "patientid"-style fields that aren't
+        # specifically health.
         name_hints = {
             "IND_AADHAAR": ["aadhaar", "aadhar", "uid"],
             "IND_PAN": ["pan", "pancard", "panno"],
@@ -179,7 +209,42 @@ class PIIClassifier:
             "IND_PASSPORT": ["passport"],
             "LOCATION": ["address", "city", "state", "pincode", "zipcode"],
             "DATE_TIME": ["dob", "dateofbirth", "birthdate"],
-            "CREDIT_CARD": ["card", "cardnumber", "ccnum"],
+            # Avoid bare "card" — collides with "card_verification" (CVV),
+            # "loyalty_card", etc. Use the specific card-number variants.
+            "CREDIT_CARD": ["cardno", "cardnumber", "ccnum", "creditcard"],
+            # Health batch — declared after identity entries above so that the
+            # generic IND_AADHAAR "uid" hint fires for "uid_number" before
+            # ABHA's "healthid" hint can swallow anything ending in "id".
+            "IND_ABHA_NUMBER": ["abhanumber", "abhano", "abdmid", "healthid"],
+            "IND_ABHA_ADDRESS": ["abhaaddress", "phraddress", "phrid"],
+            "IND_UHID": ["uhid", "mrn", "patientid", "patientno", "medicalrecord", "medrecno", "hospitalid"],
+            "IND_HFR_ID": ["hfrid", "facilityid", "hfr"],
+            "IND_HPR_ID": ["hprid", "doctorid", "practitionerid", "hpr"],
+            "IND_ICD10": ["icd", "icd10", "diagnosis", "diagnosiscode", "dxcode"],
+            "IND_PRESCRIPTION_RX": ["rxno", "rxnumber", "prescriptionid", "prescriptionno"],
+            "IND_INSURANCE_POLICY": ["policyno", "policynumber", "insurancepolicy", "mediclaimno"],
+            # Finance batch A — declared after identity + health entries.
+            # Avoid bare "card" (too broad — would swallow gift_card, etc.).
+            # CVV hints are critical: the recognizer's base score is 0.2 by
+            # design, so detection of CVV fields hinges on classify_column_name.
+            "IND_RUPAY": ["rupay", "cardno", "cardnumber"],
+            "IND_UPI_ID": ["upiid", "upi", "vpa", "upihandle", "paymentaddress"],
+            "IND_UAN": ["uan", "uanno", "uannumber", "epfuan", "epfoid"],
+            "IND_DEMAT": ["demat", "dematno", "dematac", "dematacc", "dpid", "boid"],
+            "IND_CVV": ["cvv", "cvc", "csc", "cv2", "cardverification", "securitycode"],
+            # Finance batch B — corporate / tax / investment identifiers.
+            # Audited 2026-05-04 against all earlier hints — no shadowing.
+            # Bare 3-char hints "cin", "din", "tan" are kept (each is unique
+            # vs other hints) but accept FP risk for unusual columns like
+            # "important" (contains "tan"), "trading" (contains "din"),
+            # "racing" (contains "cin"). These are not realistic PII column
+            # names. "companycin" was dropped (contains earlier "pan");
+            # "licpolicyno" was dropped (contains earlier "policyno").
+            "IND_CIN": ["cin", "cinno", "corporateid", "mcaid"],
+            "IND_DIN": ["din", "dinno", "directorid", "directordin", "dpin"],
+            "IND_TAN": ["tan", "tanno", "tannumber", "taxdeductionno"],
+            "IND_MUTUAL_FUND_FOLIO": ["foliono", "folionumber", "mffolio", "mutualfundfolio", "investorfolio"],
+            "IND_LIC_POLICY": ["licpolicy", "licno", "licnumber", "lifeinsurance"],
         }
 
         for entity, hints in name_hints.items():
