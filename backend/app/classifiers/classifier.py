@@ -50,16 +50,35 @@ class PIIClassifier:
         self.confidence_threshold = confidence_threshold
         self._analyzer = self._build_analyzer()
 
-    @staticmethod
-    def _strip_date_time_from_spacy_recognizer(registry: RecognizerRegistry) -> None:
-        """Replace SpacyRecognizer with one that doesn't report DATE_TIME."""
+    # Entities that spaCy's NER tags but we want our own recognizers to
+    # claim instead. DATE_TIME was the original entry (Aadhaar/DL/phone
+    # formats trip spaCy's date NER). NRP (Nationality, Religious or
+    # Political group, mapped from spaCy NORP) was added later — it fires
+    # at 0.85 on every religion / community / party value and beats our
+    # context-gated IND_RELIGION / IND_CASTE / IND_POLITICAL_AFFILIATION
+    # at 0.6. Our recognizers route into the right DPDP rule citations;
+    # NRP is a generic label that doesn't.
+    _SPACY_ENTITIES_TO_STRIP = ("DATE_TIME", "NRP")
+
+    @classmethod
+    def _strip_unwanted_spacy_entities(cls, registry: RecognizerRegistry) -> None:
+        """Replace SpacyRecognizer with one that doesn't report unwanted
+        entities. See _SPACY_ENTITIES_TO_STRIP for rationale per entity."""
         from presidio_analyzer.predefined_recognizers import SpacyRecognizer
         for rec in list(registry.recognizers):
             if isinstance(rec, SpacyRecognizer):
                 registry.recognizers.remove(rec)
-                safe_entities = [e for e in rec.supported_entities if e != "DATE_TIME"]
+                safe_entities = [
+                    e for e in rec.supported_entities
+                    if e not in cls._SPACY_ENTITIES_TO_STRIP
+                ]
                 registry.add_recognizer(SpacyRecognizer(supported_entities=safe_entities))
                 break
+
+    # Backward-compat alias (kept so existing call sites + tests still work).
+    @classmethod
+    def _strip_date_time_from_spacy_recognizer(cls, registry: RecognizerRegistry) -> None:
+        cls._strip_unwanted_spacy_entities(registry)
 
     # Presidio ships its own Indian recognizers (InAadhaarRecognizer ->
     # IN_AADHAAR, InPanRecognizer -> IN_PAN, etc.) that COLLIDE on entity
@@ -78,10 +97,35 @@ class PIIClassifier:
         "InVoterRecognizer",
     )
 
+    # Australian recognizers that collide with Indian-shape numerics often
+    # enough to cause silent misclassifications in production. We don't
+    # serve Australian customers — stripping these is safe.
+    #
+    # Empirical hit rates measured 2026-05-04 across 50 random samples each:
+    #   AU_ACN       (9 digits, Mod-11 checksum):    14% (7/50)  — strip
+    #   AU_TFN       (9 digits, Mod-11 checksum):    12% (6/50)  — strip
+    #   AU_MEDICARE  (10 digits start 2-6, checksum): 6% (3/50)  — strip
+    #   AU_ABN       (11 digits, Mod-89 checksum):    0% (0/50)  — KEEP
+    #
+    # AU_MEDICARE collides with IND_ESIC's 10-digit pattern; AU_ACN/AU_TFN
+    # collide with bare 9-digit values that would otherwise be classified
+    # via context (LIC policies, NREGA, employee IDs).
+    _PRESIDIO_AUSTRALIAN_RECOGNIZERS_TO_REMOVE = (
+        "AuAcnRecognizer",
+        "AuTfnRecognizer",
+        "AuMedicareRecognizer",
+    )
+
     @classmethod
     def _strip_presidio_indian_recognizers(cls, registry: RecognizerRegistry) -> None:
         for rec in list(registry.recognizers):
             if rec.name in cls._PRESIDIO_INDIAN_RECOGNIZERS_TO_REMOVE:
+                registry.recognizers.remove(rec)
+
+    @classmethod
+    def _strip_presidio_australian_recognizers(cls, registry: RecognizerRegistry) -> None:
+        for rec in list(registry.recognizers):
+            if rec.name in cls._PRESIDIO_AUSTRALIAN_RECOGNIZERS_TO_REMOVE:
                 registry.recognizers.remove(rec)
 
     def _build_analyzer(self) -> AnalyzerEngine:
@@ -109,6 +153,7 @@ class PIIClassifier:
         registry.remove_recognizer("DateRecognizer")
         self._strip_date_time_from_spacy_recognizer(registry)
         self._strip_presidio_indian_recognizers(registry)
+        self._strip_presidio_australian_recognizers(registry)
 
         # Add Indian recognizers on top of defaults
         for recognizer in get_indian_recognizers():
@@ -199,7 +244,10 @@ class PIIClassifier:
             "IND_AADHAAR": ["aadhaar", "aadhar", "uid"],
             "IND_PAN": ["pan", "pancard", "panno"],
             "IND_PHONE": ["mobile", "phone", "contact", "whatsapp"],
-            "EMAIL_ADDRESS": ["email", "mail"],
+            # "emailaddress" / "emailid" / "mailid" added so classify_column_name's
+            # longest-match resolution prefers EMAIL_ADDRESS over LOCATION's
+            # bare "address" hint for columns like "email_address" / "user_email_id".
+            "EMAIL_ADDRESS": ["email", "mail", "emailaddress", "emailid", "mailid"],
             "PERSON": ["name", "fullname", "firstname", "lastname"],
             "IND_BANK_ACCOUNT": ["account", "acctno", "accountnumber"],
             "IND_IFSC": ["ifsc"],
@@ -208,7 +256,10 @@ class PIIClassifier:
             "IND_VOTER_ID": ["voter", "epic"],
             "IND_PASSPORT": ["passport"],
             "LOCATION": ["address", "city", "state", "pincode", "zipcode"],
-            "DATE_TIME": ["dob", "dateofbirth", "birthdate"],
+            # DOB hints moved to IND_DOB (added in the context-required batch).
+            # DATE_TIME entity itself is stripped from SpacyRecognizer (see
+            # _SPACY_ENTITIES_TO_STRIP), so leaving an empty entry would be
+            # dead code.
             # Avoid bare "card" — collides with "card_verification" (CVV),
             # "loyalty_card", etc. Use the specific card-number variants.
             "CREDIT_CARD": ["cardno", "cardnumber", "ccnum", "creditcard"],
@@ -227,7 +278,12 @@ class PIIClassifier:
             # Avoid bare "card" (too broad — would swallow gift_card, etc.).
             # CVV hints are critical: the recognizer's base score is 0.2 by
             # design, so detection of CVV fields hinges on classify_column_name.
-            "IND_RUPAY": ["rupay", "cardno", "cardnumber"],
+            # "cardno" / "cardnumber" dropped — duplicates of CREDIT_CARD's
+            # hints; CREDIT_CARD is iterated earlier and longest-match
+            # resolution would tie. Card-number columns route to CREDIT_CARD
+            # which covers RuPay too (via Presidio for 60/65/508 prefixes
+            # and via our IND_RUPAY for 81/82).
+            "IND_RUPAY": ["rupay"],
             "IND_UPI_ID": ["upiid", "upi", "vpa", "upihandle", "paymentaddress"],
             "IND_UAN": ["uan", "uanno", "uannumber", "epfuan", "epfoid"],
             "IND_DEMAT": ["demat", "dematno", "dematac", "dematacc", "dpid", "boid"],
@@ -245,10 +301,53 @@ class PIIClassifier:
             "IND_TAN": ["tan", "tanno", "tannumber", "taxdeductionno"],
             "IND_MUTUAL_FUND_FOLIO": ["foliono", "folionumber", "mffolio", "mutualfundfolio", "investorfolio"],
             "IND_LIC_POLICY": ["licpolicy", "licno", "licnumber", "lifeinsurance"],
+            # Identity gaps batch — government-issued IDs.
+            # Audited 2026-05-04 — no shadowing after dropping conflicting hints:
+            #   "epfaccount" / "pfaccount" → would route to IND_BANK_ACCOUNT via "account"
+            #   "jobcardno" → would route to CREDIT_CARD via "cardno"
+            # Practical impact: columns literally named "epf_account" route to
+            # IND_BANK_ACCOUNT; "job_card_no" routes to CREDIT_CARD. Use
+            # "epf_no" / "epf_member_id" / "job_card" without "_no" suffix
+            # for clean routing to these new entities.
+            "IND_RATION_CARD": ["rationcard", "rationno", "rcnumber", "pdsid", "nfsaid"],
+            "IND_EPF_ACCOUNT": ["epfno", "pfno", "pfnumber", "epfmemberid"],
+            "IND_ESIC": ["esicno", "esicnumber", "esino", "ipno", "esicid"],
+            "IND_NREGA_JOB_CARD": ["nregacard", "jobcard", "mgnregaid", "nregano"],
+            # DPDP sensitive — gazetteer batch.
+            # NEVER use bare "category" (banned per standing rules — collides
+            # with product_category, expense_category, etc.). NEVER use bare
+            # "orientation" (page_orientation, device_orientation collisions).
+            # "voterpreference" was dropped (shadowed by IND_VOTER_ID.voter).
+            "IND_CASTE": ["caste", "socialcategory", "reservationstatus", "communitycategory", "castecategory"],
+            "IND_RELIGION": ["religion", "religiousaffiliation", "faith", "dharma", "religiousbelief"],
+            "IND_SEXUAL_ORIENTATION": ["sexualorientation", "lgbtstatus", "lgbtqstatus", "queeridentity", "sexuality"],
+            "IND_POLITICAL_AFFILIATION": ["politicalaffiliation", "politicalparty", "partyid", "partyaffiliation", "votedfor", "politicalviews"],
+            "IND_TRADE_UNION": ["tradeunion", "unionmembership", "unionmember", "unionaffiliation", "labourunion", "laborunion"],
+            # DPDP sensitive — context-required batch.
+            # "faceencoding" was dropped (substring "din" routed to IND_DIN);
+            # use "facialtemplate" or "facialrecognition" instead. Bare
+            # "guardian" catches guardian_id / guardian_relationship; columns
+            # like "guardian_name" still route to PERSON via "name" (PERSON is
+            # iterated earlier — accepted limitation, since guardian_name is
+            # genuinely a person's name).
+            "IND_BIOMETRIC": ["biometric", "fingerprint", "irisscan", "iristemplate", "facialtemplate", "biometrictemplate", "biometrichash", "fingerprinttemplate", "fingerprinthash", "voiceprint", "retinascan", "facialrecognition"],
+            "IND_GENETIC": ["genetic", "genome", "genomic", "dnasequence", "geneticmarker", "snpid", "variantid", "allele", "chromosome", "geneexpression", "genetictestresult", "23andmeid", "ancestryid"],
+            "IND_DOB": ["dob", "dateofbirth", "birthdate"],
+            "IND_CHILDRENS_DATA": ["minorstatus", "isminor", "guardian", "parentalconsent", "parentconsent", "schoolid", "studentid", "guardianrelationship"],
         }
 
+        # Longest-match wins, with iteration order as tiebreak. This
+        # resolves shadowings cleanly: a column "abha_address" matches
+        # both LOCATION's "address" (7 chars) and IND_ABHA_ADDRESS's
+        # "abhaaddress" (11 chars) — the longer hint wins, surfacing the
+        # more-specific (and more-sensitive) entity. Without longest-match
+        # the LOW-tier LOCATION would silently mask the SENSITIVE_PERSONAL
+        # IND_ABHA_ADDRESS.
+        best_entity: Optional[str] = None
+        best_len = 0
         for entity, hints in name_hints.items():
             for hint in hints:
-                if hint in name:
-                    return entity
-        return None
+                if hint in name and len(hint) > best_len:
+                    best_entity = entity
+                    best_len = len(hint)
+        return best_entity

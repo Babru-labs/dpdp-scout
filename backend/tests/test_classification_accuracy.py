@@ -275,6 +275,90 @@ _LIC = ["123456789", "234567890", "345678901", "456789012", "567890123",
         "678901234", "789012345", "890123456", "901234567", "012345678"]
 
 
+# --- Identity gaps batch ---
+
+# IND_RATION_CARD — bare 8-12 digit (context-gated)
+_RATION_CARD = ["12345678", "23456789", "34567890", "45678901", "56789012",
+                "67890123", "78901234", "89012345", "90123456", "01234567"]
+
+# IND_EPF_ACCOUNT — slash-separated form (highest-confidence)
+_EPF_ACCOUNT = ["MH/BAN/0123456/789", "KA/BLR/2345678/123",
+                "TN/CHE/3456789/234", "DL/NDL/4567890/345",
+                "MH/MUM/5678901/456", "KA/BLR/6789012/567",
+                "TN/CHE/7890123/678", "DL/NDL/8901234/789",
+                "MH/MUM/9012345/890", "KA/BLR/0123456/901"]
+
+# IND_ESIC — 17-digit (context-gated)
+_ESIC = ["12345678901234567", "23456789012345678", "34567890123456789",
+         "45678901234567890", "56789012345678901", "67890123456789012",
+         "78901234567890123", "89012345678901234", "90123456789012345",
+         "01234567890123456"]
+
+# IND_NREGA_JOB_CARD — hyphenated form (highest-confidence)
+_NREGA_JOB_CARD = ["MH-01-001-001-001/123", "KA-05-002-002-002/234",
+                   "TN-09-003-003-003/345", "DL-03-004-004-004/456",
+                   "UP-83-005-005-005/567", "MH-02-006-006-006/678",
+                   "KA-12-007-007-007/789", "TN-15-008-008-008/890",
+                   "DL-04-009-009-009/901", "UP-50-010-010-010/012"]
+
+
+# --- DPDP sensitive — gazetteer batch ---
+
+# IND_CASTE — short codes (most common in real schemas)
+_CASTE = ["SC", "ST", "OBC", "EWS", "GEN",
+          "OBC-A", "OBC-B", "MBC", "SBC", "UR"]
+
+# IND_RELIGION — common religion values
+_RELIGION = ["Hindu", "Muslim", "Christian", "Sikh", "Buddhist",
+             "Jain", "Parsi", "Hindu", "Muslim", "Sikh"]
+
+# IND_SEXUAL_ORIENTATION — orientation values from the allowlist
+_SEXUAL_ORIENTATION = ["Heterosexual", "Homosexual", "Gay", "Lesbian",
+                       "Bisexual", "Pansexual", "Asexual", "Queer",
+                       "LGBT", "LGBTQ"]
+
+# IND_POLITICAL_AFFILIATION — column-name path only.
+# Values themselves never classify (placeholder value-scan pattern).
+# AccCase relies on _run_all's classify_column_name fallback.
+_POLITICAL_AFFILIATION = ["BJP", "INC", "AAP", "BSP", "SP",
+                          "BJP", "INC", "AAP", "BJP", "INC"]
+
+# IND_TRADE_UNION — column-name path only. Same as political affiliation.
+_TRADE_UNION = ["AITUC", "INTUC", "BMS", "CITU", "HMS",
+                "AITUC", "INTUC", "BMS", "CITU", "HMS"]
+
+
+# --- DPDP sensitive — context-required batch ---
+
+# IND_BIOMETRIC — column-name only; no value samples needed (recognizer
+# placeholder won't match). AccCase relies on _run_all's classify_column_name
+# fallback. Use any plausible-looking sample values.
+_BIOMETRIC = ["abc123def456", "ffeeddccbbaa", "0123456789ab",
+              "fedcba987654", "deadbeef0000", "cafebabe1111",
+              "ba5eba111234", "f00d11baadf0", "1337c0debabe", "2222ee11aa00"]
+
+# IND_GENETIC — DNA sequences, valid for context-gated detection
+_GENETIC = ["ACGTACGTACGTACGTACGT", "GGCCAATTGGCCAATTGGCC",
+            "TTGGAACCTTGGAACCTTGG", "CCAATTGGCCAATTGGCCAA",
+            "AAGGCCTTAAGGCCTTAAGG", "TTAACCGGTTAACCGGTTAA",
+            "CCGGAATTCCGGAATTCCGG", "GGAATTCCGGAATTCCGGAA",
+            "AAGGCCTTAAGGCCTTAAGG", "TTGGCCAATTGGCCAATTGG"]
+
+# IND_DOB — adult DOBs (will continue to be adult-aged for the foreseeable
+# future). All ISO format for unambiguous parsing.
+_DOB = ["1985-03-15", "1972-08-20", "1990-11-30", "1978-04-22",
+        "1982-09-14", "1968-01-30", "1995-07-08", "1989-12-25",
+        "1976-05-11", "1980-10-03"]
+
+# IND_CHILDRENS_DATA — minor DOBs. All birth years 2014-2018, so the
+# implied age vs the test-pinned reference date 2026-05-04 is 8-12.
+# Even without pinning, this stays < 18 until ~2032.
+_CHILDRENS_DATA = ["2018-03-15", "2015-08-20", "2014-11-30",
+                   "2017-04-22", "2016-09-14", "2018-01-30",
+                   "2015-07-08", "2014-12-25", "2017-05-11",
+                   "2016-10-03"]
+
+
 ACCURACY_CASES: List[AccCase] = [
     # ---- IND_AADHAAR ----
     AccCase("aadhaar_spaces_with_col",     "aadhaar_number", _AADHAAR_SPACES,        "IND_AADHAAR"),
@@ -354,27 +438,61 @@ ACCURACY_CASES: List[AccCase] = [
     AccCase("mf_folio_with_col",           "folio_no",       _FOLIO,                 "IND_MUTUAL_FUND_FOLIO"),
     AccCase("mf_folio_no_col",             None,             _FOLIO,                 "IND_MUTUAL_FUND_FOLIO"),
     AccCase("lic_with_col",                "lic_no",         _LIC,                   "IND_LIC_POLICY"),
+
+    # ---- Identity gaps ----
+    AccCase("ration_card_with_col",        "ration_card",    _RATION_CARD,           "IND_RATION_CARD"),
+    AccCase("epf_account_with_col",        "epf_no",         _EPF_ACCOUNT,           "IND_EPF_ACCOUNT"),
+    AccCase("epf_account_no_col",          None,             _EPF_ACCOUNT,           "IND_EPF_ACCOUNT"),
+    AccCase("esic_17digit_with_col",       "esic_no",        _ESIC,                  "IND_ESIC"),
+    AccCase("nrega_with_col",              "nrega_card",     _NREGA_JOB_CARD,        "IND_NREGA_JOB_CARD"),
+    AccCase("nrega_no_col",                None,             _NREGA_JOB_CARD,        "IND_NREGA_JOB_CARD"),
+
+    # ---- DPDP sensitive — gazetteer ----
+    AccCase("caste_with_col",              "caste",                _CASTE,               "IND_CASTE"),
+    AccCase("religion_with_col",           "religion",             _RELIGION,            "IND_RELIGION"),
+    AccCase("sexual_orientation_with_col", "sexual_orientation",   _SEXUAL_ORIENTATION,  "IND_SEXUAL_ORIENTATION"),
+    AccCase("political_with_col",          "political_party",      _POLITICAL_AFFILIATION, "IND_POLITICAL_AFFILIATION"),
+    AccCase("trade_union_with_col",        "trade_union",          _TRADE_UNION,         "IND_TRADE_UNION"),
+
+    # ---- DPDP sensitive — context-required ----
+    AccCase("biometric_with_col",          "biometric_template",   _BIOMETRIC,           "IND_BIOMETRIC"),
+    AccCase("genetic_with_col",            "dna_sequence",         _GENETIC,             "IND_GENETIC"),
+    AccCase("dob_adult_with_col",          "dob",                  _DOB,                 "IND_DOB"),
+    AccCase("childrens_data_with_col",     "dob",                  _CHILDRENS_DATA,      "IND_CHILDRENS_DATA"),
 ]
 
 
 # ---------------------------------------------------------------------------
-# Helper: run all cases and return detailed results
+# Helper: run all cases and return detailed results.
+#
+# Mirrors the orchestrator's two-step resolution:
+#   1. classify_sample (value scan + column-as-context boost)
+#   2. classify_column_name fallback when classify_sample returns nothing
+#      or non-PII. This is how POLITICAL_AFFILIATION / TRADE_UNION are
+#      detected at all (they have placeholder value-scan patterns).
 # ---------------------------------------------------------------------------
 def _run_all(classifier: PIIClassifier) -> List[dict]:
     results = []
     for case in ACCURACY_CASES:
         result = classifier.classify_sample(case.samples, column_name=case.column)
-        if result is None:
-            passed = False
-            actual = "None"
-            rate = 0.0
-        else:
-            passed = (
-                result.entity_type == case.expected_entity
-                and result.match_rate >= case.min_match_rate
-            )
+        actual = "None"
+        rate = 0.0
+        passed = False
+
+        if result is not None and result.is_likely_pii:
             actual = result.entity_type
             rate = result.match_rate
+            passed = (
+                actual == case.expected_entity and rate >= case.min_match_rate
+            )
+        elif case.column:
+            # Fall back to column-name hint (orchestrator does the same).
+            name_hint = classifier.classify_column_name(case.column)
+            if name_hint:
+                actual = name_hint
+                rate = 1.0  # name-hint resolution is binary; record as 1.0
+                passed = (name_hint == case.expected_entity)
+
         results.append({
             "id": case.id,
             "expected": case.expected_entity,

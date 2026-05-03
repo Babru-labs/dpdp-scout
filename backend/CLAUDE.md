@@ -49,14 +49,16 @@ Five-step workflow: discover data stores → sample fields → classify PII → 
 `BaseScanner` defines the interface: `list_data_stores()` and `sample_fields()`. `AwsScanner` implements it for S3, RDS, and DynamoDB using boto3. Adding support for a new cloud provider means subclassing `BaseScanner`.
 
 ### Classifier Layer (`app/classifiers/`)
-Wraps Microsoft Presidio with 9 custom Indian PII recognizers (`indian_recognizers.py`): Aadhaar, PAN, GSTIN, Voter ID, Driving License, Indian Phone, IFSC, Bank Account, Passport. Two classification paths:
-- `classify_sample()` — runs Presidio NLP over up to 100 sampled rows
-- `classify_column_name()` — cheap heuristic on column name alone (fallback)
+Wraps Microsoft Presidio with **40 custom Indian PII recognizers** spanning identity, health, finance, identity-gaps, gazetteer (caste/religion/orientation/political/union), and context-required (biometric/genetic/DOB/children's data). See [`docs/RECOGNIZERS.md`](docs/RECOGNIZERS.md) for the full inventory, sensitivity tiers, score ladder, strip list, and standing rules. Two classification paths:
+- `classify_sample()` — runs Presidio NLP over up to 100 sampled rows; per-value voting picks the dominant entity per column
+- `classify_column_name()` — substring matching on hint dict; **longest-match-wins** (with iteration order as tiebreak)
 
 Detection threshold: ≥30% match rate AND ≥50% confidence.
 
+**Standing rules** documented in `docs/RECOGNIZERS.md` (read first if adding a new recognizer): checksum-tie rule (validate_result vs invalidate_result for shape overlaps), score floor against spaCy NER (~0.85), no bare-common-word name_hints, separator regex `[-:\s]*`, module-level pattern constants. The audit script at `scripts/audit_presidio_collisions.py` quantifies Presidio default collision rates — run it after Presidio bumps and before adding any bare-numeric Indian recognizer.
+
 ### Rules Engine (`app/compliance/dpdp_rules.py`)
-Seven DPDP Act rules (R1–R6 + scoring), each mapping to a specific section of the Act. Severity: CRITICAL (−25 pts), HIGH (−10), MEDIUM (−3), LOW (−1). Score starts at 100; grade is A–F. R2 (public store + PII) is the only CRITICAL rule.
+**Nine DPDP Act rules** (and a 10th low-severity advisory), each mapping to a specific section of the Act. Severity: CRITICAL (−25 pts), HIGH (−10), MEDIUM (−3), LOW (−1). Score starts at 100; grade is A–F. The unencrypted-data and cross-border rules **bump from HIGH/MEDIUM to CRITICAL when SENSITIVE_PERSONAL findings are involved** — that's how health / biometric / children's-data findings escalate automatically. Full rule table in `docs/RECOGNIZERS.md`.
 
 ### API Layer (`app/api/main.py`)
 Nine FastAPI endpoints (v0.4.0). Scans are kicked off via `POST /api/scans`, run in a `BackgroundTask`, and polled via `GET /api/scans/{scan_id}`. All state is persisted to Postgres. The Pydantic request/response models live in the same file.

@@ -1012,3 +1012,728 @@ class TestCorporateFilingsEndToEnd:
         assert unenc[0].severity == Severity.HIGH
         # All three stores listed as affected
         assert "corporate_filings" in unenc[0].affected_resources
+
+
+# ===========================================================================
+# Identity gaps batch — ration card, EPF account, ESIC, NREGA job card.
+# Plus AU_* recognizer strip verification.
+# ===========================================================================
+
+class TestAustralianRecognizerStrip:
+    """Confirms the production analyzer drops AU_ACN / AU_TFN / AU_MEDICARE
+    (which collide with Indian-shape numerics) but keeps AU_ABN (no real
+    collision risk). Uses pii_classifier (production analyzer) — not
+    analyzer_engine (which is the unstripped reference)."""
+
+    def test_au_acn_stripped(self, pii_classifier):
+        names = [r.name for r in pii_classifier._analyzer.registry.recognizers]
+        assert "AuAcnRecognizer" not in names
+
+    def test_au_tfn_stripped(self, pii_classifier):
+        names = [r.name for r in pii_classifier._analyzer.registry.recognizers]
+        assert "AuTfnRecognizer" not in names
+
+    def test_au_medicare_stripped(self, pii_classifier):
+        names = [r.name for r in pii_classifier._analyzer.registry.recognizers]
+        assert "AuMedicareRecognizer" not in names
+
+    def test_au_abn_kept(self, pii_classifier):
+        """ABN's Mod-89 checksum is tight enough that random 11-digit Indian
+        data doesn't collide. Keep."""
+        names = [r.name for r in pii_classifier._analyzer.registry.recognizers]
+        assert "AuAbnRecognizer" in names
+
+
+class TestRationCard:
+    SAMPLES = ["12345678", "23456789", "34567890", "45678901", "56789012",
+               "67890123", "78901234", "89012345", "90123456", "01234567"]
+
+    def test_ration_with_column(self):
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        r = clf.classify_sample(self.SAMPLES, column_name="ration_card")
+        assert r is not None
+        assert r.entity_type == "IND_RATION_CARD"
+
+    def test_ration_bare_does_not_classify_as_ration(self):
+        """Bare 8-digit values without ration context must NOT classify
+        as ration card. 0.3 base score is below the 0.5 threshold."""
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        r = clf.classify_sample(self.SAMPLES, column_name=None)
+        if r is not None:
+            assert r.entity_type != "IND_RATION_CARD"
+
+    def test_aadhaar_shape_not_misclassified_as_ration(self):
+        """A Verhoeff-valid 12-digit Aadhaar must classify as IND_AADHAAR
+        (1.0 after checksum), not IND_RATION_CARD (0.3 base)."""
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        from tests.test_indian_recognizers import AADHAAR_VALID
+        r = clf.classify_sample([AADHAAR_VALID] * 5, column_name="ration_card")
+        assert r is not None
+        # Aadhaar's checksum-clamped 1.0 wins over ration card 0.65 even
+        # when the column name says "ration_card" — the safer outcome.
+        assert r.entity_type == "IND_AADHAAR"
+
+
+class TestEPFAccount:
+    def test_slash_separated(self, analyzer_engine):
+        text = "EPF MH/BAN/0123456/789"
+        results = [r for r in analyzer_engine.analyze(text=text, language="en") if r.entity_type == "IND_EPF_ACCOUNT"]
+        assert len(results) == 1
+        assert results[0].score >= 0.95
+
+    def test_compact_form(self, analyzer_engine):
+        text = "epf account MHBAN0123456789"
+        results = [r for r in analyzer_engine.analyze(text=text, language="en") if r.entity_type == "IND_EPF_ACCOUNT"]
+        assert len(results) >= 1
+
+    def test_uan_shape_does_not_match_epf(self, analyzer_engine):
+        """A 12-digit Verhoeff-valid Aadhaar/UAN-shape value must NOT match
+        IND_EPF_ACCOUNT (which requires letters at the start)."""
+        from tests.test_indian_recognizers import AADHAAR_VALID
+        text = f"value {AADHAAR_VALID}"
+        results = [r for r in analyzer_engine.analyze(text=text, language="en") if r.entity_type == "IND_EPF_ACCOUNT"]
+        assert len(results) == 0
+
+    def test_epf_account_does_not_match_uan(self, analyzer_engine):
+        """An EPF account string must NOT trigger IND_UAN — UAN regex is
+        pure-digit 12, EPF starts with letters."""
+        text = "EPF MH/BAN/0123456/789"
+        results = [r for r in analyzer_engine.analyze(text=text, language="en") if r.entity_type == "IND_UAN"]
+        assert len(results) == 0
+
+
+class TestESIC:
+    SAMPLES_17 = ["12345678901234567", "23456789012345678", "34567890123456789",
+                  "45678901234567890", "56789012345678901", "67890123456789012",
+                  "78901234567890123", "89012345678901234", "90123456789012345",
+                  "01234567890123456"]
+    PHONE_SHAPE = ["9876543210", "8765432109", "7654321098", "6543210987",
+                   "9123456789", "8234567890", "7345678901", "6456789012",
+                   "9567890123", "8678901234"]
+
+    def test_esic_17digit_with_context(self):
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        r = clf.classify_sample(self.SAMPLES_17, column_name="esic_no")
+        assert r is not None
+        assert r.entity_type == "IND_ESIC"
+
+    def test_esic_17digit_bare_does_not_fire(self):
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        r = clf.classify_sample(self.SAMPLES_17, column_name=None)
+        # 17 digits with no context — 0.4 below threshold; no IND_ESIC
+        if r is not None:
+            assert r.entity_type != "IND_ESIC"
+
+    def test_phone_column_routes_to_phone(self):
+        """Phone-shape value in phone column → IND_PHONE wins (1.0)."""
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        r = clf.classify_sample(self.PHONE_SHAPE, column_name="phone")
+        assert r is not None
+        assert r.entity_type == "IND_PHONE"
+
+    def test_esi_no_column_routes_to_esic(self):
+        """Same phone-shape value in esi_no column → IND_ESIC wins because
+        ESIC's 0.35 base + context boost (~0.7) beats phone's 0.65."""
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        r = clf.classify_sample(self.PHONE_SHAPE, column_name="esi_no")
+        assert r is not None
+        assert r.entity_type == "IND_ESIC"
+
+
+class TestNREGAJobCard:
+    HYPHENATED = ["MH-01-001-001-001/123", "KA-05-002-002-002/234",
+                  "TN-09-003-003-003/345", "DL-03-004-004-004/456",
+                  "UP-83-005-005-005/567"]
+
+    def test_hyphenated_form(self, analyzer_engine):
+        text = "Job card MH-01-001-001-001/123 issued"
+        results = [r for r in analyzer_engine.analyze(text=text, language="en") if r.entity_type == "IND_NREGA_JOB_CARD"]
+        assert len(results) >= 1
+
+    def test_hyphenated_without_context(self, analyzer_engine):
+        """The hyphenated pattern at 0.9 should fire even without context —
+        the shape is structurally distinctive."""
+        text = "MH-01-001-001-001/123"
+        results = [r for r in analyzer_engine.analyze(text=text, language="en") if r.entity_type == "IND_NREGA_JOB_CARD"]
+        assert len(results) == 1
+
+    def test_compact_form_with_context(self):
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        compact = ["MH12345678901", "KA23456789012", "TN34567890123",
+                   "DL45678901234", "UP56789012345"]
+        r = clf.classify_sample(compact, column_name="nrega_card")
+        assert r is not None
+        assert r.entity_type == "IND_NREGA_JOB_CARD"
+
+    def test_nrega_via_column_name_fallback(self):
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        assert clf.classify_column_name("nrega_card") == "IND_NREGA_JOB_CARD"
+        assert clf.classify_column_name("job_card") == "IND_NREGA_JOB_CARD"
+        assert clf.classify_column_name("mgnrega_id") == "IND_NREGA_JOB_CARD"
+
+
+# ===========================================================================
+# DPDP sensitive — gazetteer batch.
+# 3-surface pattern per entity:
+#   (a) column-name path: column hint + values → classifies
+#   (b) value-scan with context: values + context word in text → classifies
+#       (only for caste/religion/sexual_orientation; political/trade_union
+#       have no value-scan patterns)
+#   (c) negative: values without column or context → does NOT classify
+# ===========================================================================
+
+class TestCaste:
+    SHORT_CODES = ["SC", "ST", "OBC", "EWS", "GEN", "OBC-A", "MBC", "UR", "SBC", "ST"]
+    PHRASES = ["Scheduled Caste", "Scheduled Tribe", "Other Backward Class",
+               "Economically Weaker Section", "Forward Caste",
+               "Scheduled Caste", "Scheduled Tribe", "Other Backward Classes",
+               "Backward Class", "Most Backward Class"]
+
+    def test_classifies_via_caste_column(self):
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        r = clf.classify_sample(self.SHORT_CODES, column_name="caste")
+        assert r is not None and r.entity_type == "IND_CASTE"
+
+    def test_classifies_phrases_via_social_category_column(self):
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        r = clf.classify_sample(self.PHRASES, column_name="social_category")
+        assert r is not None and r.entity_type == "IND_CASTE"
+
+    def test_classifies_with_surrounding_context_word(self, analyzer_engine):
+        """Value-scan path: text containing a CASTE_CONTEXT word should
+        boost the pattern's score above the 0.5 detection threshold."""
+        text = "the caste category for this user is OBC"
+        results = [r for r in analyzer_engine.analyze(text=text, language="en") if r.entity_type == "IND_CASTE"]
+        assert len(results) >= 1
+
+    def test_negative_no_column_no_context(self):
+        """Bare values without column or context must not classify as CASTE.
+        (May classify as something else like LOCATION via spaCy NER on
+        US-state-shaped 'SC'/'ST' codes — the assertion is specifically
+        that IND_CASTE doesn't fire.)"""
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        r = clf.classify_sample(self.SHORT_CODES, column_name="data")
+        if r is not None:
+            assert r.entity_type != "IND_CASTE"
+
+
+class TestReligion:
+    VALUES = ["Hindu", "Muslim", "Christian", "Sikh", "Buddhist", "Jain",
+              "Parsi", "Hindu", "Muslim", "Sikh"]
+
+    def test_classifies_via_religion_column(self):
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        r = clf.classify_sample(self.VALUES, column_name="religion")
+        assert r is not None and r.entity_type == "IND_RELIGION"
+
+    def test_christian_in_name_column_does_not_fire_religion(self):
+        """'Christian' as a first name in a name column must NOT classify
+        as IND_RELIGION — spaCy NER tags as PERSON at higher score."""
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        names = ["Christian Smith", "Mark Patel", "Christian Bale",
+                 "Anna Singh", "Robert Kumar"]
+        r = clf.classify_sample(names, column_name="name")
+        if r is not None:
+            assert r.entity_type != "IND_RELIGION"
+
+    def test_jain_surname_does_not_fire_religion(self):
+        """'Jain' as a surname must NOT classify as IND_RELIGION."""
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        surnames = ["Jain", "Sharma", "Patel", "Verma", "Singh"]
+        r = clf.classify_sample(surnames, column_name="surname")
+        if r is not None:
+            assert r.entity_type != "IND_RELIGION"
+
+    def test_negative_no_column_no_context(self):
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        r = clf.classify_sample(self.VALUES, column_name=None)
+        # Either no result or a non-religion classification — but never IND_RELIGION
+        if r is not None:
+            assert r.entity_type != "IND_RELIGION"
+
+
+class TestSexualOrientation:
+    VALUES = ["Heterosexual", "Homosexual", "Gay", "Lesbian", "Bisexual",
+              "Pansexual", "Asexual", "Queer", "LGBT", "LGBTQ"]
+
+    def test_classifies_via_sexual_orientation_column(self):
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        r = clf.classify_sample(self.VALUES, column_name="sexual_orientation")
+        assert r is not None and r.entity_type == "IND_SEXUAL_ORIENTATION"
+
+    def test_gay_in_author_column_does_not_fire(self):
+        """'Roxane Gay' as an author name must NOT classify as orientation."""
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        authors = ["Roxane Gay", "James Baldwin", "Audre Lorde",
+                   "Octavia Butler", "Salman Rushdie"]
+        r = clf.classify_sample(authors, column_name="author")
+        if r is not None:
+            assert r.entity_type != "IND_SEXUAL_ORIENTATION"
+
+    def test_straight_reaches_via_column_name_only(self):
+        """'Straight' is intentionally NOT in the value allowlist (too many
+        non-orientation uses). With column 'sexual_orientation', the
+        column-name fallback (classify_column_name) still routes it."""
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        # classify_sample on bare "Straight" values won't fire (not in allowlist)
+        r = clf.classify_sample(["Straight"] * 5, column_name="sexual_orientation")
+        # Either classify_sample returns None or non-orientation, BUT the
+        # name_hint fallback path covers this column:
+        assert clf.classify_column_name("sexual_orientation") == "IND_SEXUAL_ORIENTATION"
+
+    def test_negative_no_column_no_context(self):
+        """Bare orientation values without column should not classify.
+
+        Carve-out: "LGBT"/"LGBTQ" DO self-classify because the value itself
+        matches a context word ("lgbt" / "lgbtq" in the recognizer's context
+        list), which triggers the standard context boost. This is intended —
+        bare "LGBT" in any text is virtually always orientation-related,
+        unlike "Gay" (a name) or "Christian" (a name). This test uses values
+        that are NOT in the context list, to verify the score-floor gating."""
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        # Drop LGBT/LGBTQ — they're in SEXUAL_ORIENTATION_CONTEXT and self-boost.
+        non_self_boosting = [
+            "Heterosexual", "Homosexual", "Bisexual", "Pansexual",
+            "Asexual", "Queer",
+        ]
+        r = clf.classify_sample(non_self_boosting, column_name=None)
+        if r is not None:
+            assert r.entity_type != "IND_SEXUAL_ORIENTATION"
+
+
+class TestPoliticalAffiliation:
+    """Column-name only — no value-scan pattern. classify_sample never
+    returns IND_POLITICAL_AFFILIATION; classify_column_name does."""
+
+    def test_classifies_via_party_column_name_hint(self):
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        assert clf.classify_column_name("political_party") == "IND_POLITICAL_AFFILIATION"
+        assert clf.classify_column_name("political_affiliation") == "IND_POLITICAL_AFFILIATION"
+        assert clf.classify_column_name("party_id") == "IND_POLITICAL_AFFILIATION"
+        assert clf.classify_column_name("voted_for") == "IND_POLITICAL_AFFILIATION"
+
+    def test_news_text_negative_no_value_scan(self, analyzer_engine):
+        """'BJP won the election in Maharashtra' — political content but
+        no relevant column. No value-scan pattern means no IND_POLITICAL_
+        AFFILIATION match."""
+        text = "BJP won the election in Maharashtra"
+        results = [r for r in analyzer_engine.analyze(text=text, language="en") if r.entity_type == "IND_POLITICAL_AFFILIATION"]
+        assert len(results) == 0
+
+
+class TestTradeUnion:
+    """Column-name only. Same model as political affiliation."""
+
+    def test_classifies_via_union_column_name_hint(self):
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        assert clf.classify_column_name("trade_union") == "IND_TRADE_UNION"
+        assert clf.classify_column_name("union_membership") == "IND_TRADE_UNION"
+        assert clf.classify_column_name("union_member") == "IND_TRADE_UNION"
+        assert clf.classify_column_name("labour_union") == "IND_TRADE_UNION"
+
+    def test_news_text_negative_no_value_scan(self, analyzer_engine):
+        """Union-mentioning text without a relevant column → no fire."""
+        text = "AITUC organised a strike in protest of new labour laws"
+        results = [r for r in analyzer_engine.analyze(text=text, language="en") if r.entity_type == "IND_TRADE_UNION"]
+        assert len(results) == 0
+
+
+class TestProtectedCharacteristicEndToEnd:
+    """hr_records table with religion + caste + sexual_orientation findings
+    triggers DPDP-PROTECTED-CHAR-01 at HIGH; unencrypted bumps to CRITICAL
+    via the SENSITIVE_PERSONAL tier."""
+
+    def test_protected_characteristic_rule_fires(self):
+        from app.compliance.dpdp_rules import DPDPRulesEngine, Severity
+        from app.scanners.base import DataStore, DataStoreType, ScanFinding
+
+        store = DataStore(
+            store_type=DataStoreType.RDS_TABLE,
+            identifier="arn:aws:rds:ap-south-1:111122223333:db:hr_records",
+            display_name="hr_records",
+            region="ap-south-1",
+            is_encrypted=True,
+            is_publicly_accessible=False,
+        )
+        findings = [
+            ScanFinding(
+                data_store=store, field_name="religion",
+                entity_type="IND_RELIGION", confidence=0.65,
+                sensitivity="SENSITIVE_PERSONAL",
+            ),
+            ScanFinding(
+                data_store=store, field_name="caste",
+                entity_type="IND_CASTE", confidence=0.6,
+                sensitivity="SENSITIVE_PERSONAL",
+            ),
+            ScanFinding(
+                data_store=store, field_name="sexual_orientation",
+                entity_type="IND_SEXUAL_ORIENTATION", confidence=0.6,
+                sensitivity="SENSITIVE_PERSONAL",
+            ),
+        ]
+        gaps = DPDPRulesEngine().evaluate(findings, [store])
+        protected = [g for g in gaps if g.rule_id == "DPDP-PROTECTED-CHAR-01"]
+        assert len(protected) == 1
+        gap = protected[0]
+        assert gap.severity == Severity.HIGH
+        # Citation must reference DPDP S.4, S.8, Rule 6, Article 15
+        assert "DPDP Act 2023" in gap.dpdp_citation
+        assert "Section 4" in gap.dpdp_citation
+        assert "Section 8" in gap.dpdp_citation
+        assert "Article 15" in gap.dpdp_citation
+        assert "Transgender Persons" in gap.dpdp_citation
+        # Evidence lists every distinct entity type
+        assert set(gap.evidence["entity_types"]) == {
+            "IND_CASTE", "IND_RELIGION", "IND_SEXUAL_ORIENTATION",
+        }
+
+    def test_unencrypted_protected_data_bumps_to_critical(self):
+        """The unencrypted-data rule should bump from HIGH to CRITICAL when
+        a SENSITIVE_PERSONAL finding (any of the gazetteer entities) is in
+        an unencrypted store."""
+        from app.compliance.dpdp_rules import DPDPRulesEngine, Severity
+        from app.scanners.base import DataStore, DataStoreType, ScanFinding
+
+        store = DataStore(
+            store_type=DataStoreType.S3_BUCKET,
+            identifier="arn:aws:s3:::leaky-hr-bucket",
+            display_name="leaky-hr-bucket",
+            region="ap-south-1",
+            is_encrypted=False,
+            is_publicly_accessible=False,
+        )
+        findings = [
+            ScanFinding(
+                data_store=store, field_name="caste",
+                entity_type="IND_CASTE", confidence=0.6,
+                sensitivity="SENSITIVE_PERSONAL",
+            ),
+        ]
+        gaps = DPDPRulesEngine().evaluate(findings, [store])
+        unenc = [g for g in gaps if g.rule_id == "DPDP-008-4-A"]
+        assert len(unenc) == 1
+        assert unenc[0].severity == Severity.CRITICAL
+        # And the protected-characteristic rule still fires
+        assert any(g.rule_id == "DPDP-PROTECTED-CHAR-01" for g in gaps)
+
+
+# ===========================================================================
+# DPDP sensitive — context-required batch.
+# Biometric (column-name only), genetic (column + DNA), DOB (column +
+# value), children's data (column + age-validated DOB).
+# ===========================================================================
+
+# Pin the reference date for deterministic age computations across years.
+import pytest as _pytest
+from datetime import date as _date
+
+
+@_pytest.fixture(autouse=False)
+def reference_date_2026():
+    """Pin CHILDRENS_DATA_REFERENCE_DATE to 2026-05-04 for deterministic
+    age-computation tests. Auto-restores afterward."""
+    from app.classifiers import indian_recognizers as ir
+    saved = ir.CHILDRENS_DATA_REFERENCE_DATE
+    ir.CHILDRENS_DATA_REFERENCE_DATE = _date(2026, 5, 4)
+    yield
+    ir.CHILDRENS_DATA_REFERENCE_DATE = saved
+
+
+class TestBiometric:
+    """Column-name only — no value-scan pattern."""
+
+    def test_biometric_template_column(self):
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        assert clf.classify_column_name("biometric_template") == "IND_BIOMETRIC"
+        assert clf.classify_column_name("biometric_hash") == "IND_BIOMETRIC"
+
+    def test_fingerprint_columns(self):
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        assert clf.classify_column_name("fingerprint_template") == "IND_BIOMETRIC"
+        assert clf.classify_column_name("fingerprint_hash") == "IND_BIOMETRIC"
+
+    def test_browser_fingerprint_routes_to_biometric(self):
+        """Documented decision: browser/device fingerprints are treated as
+        biometric for DPDP purposes (identifying signals derived from a
+        person's device)."""
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        assert clf.classify_column_name("browser_fingerprint") == "IND_BIOMETRIC"
+        assert clf.classify_column_name("device_fingerprint") == "IND_BIOMETRIC"
+
+    def test_iris_and_voice(self):
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        assert clf.classify_column_name("iris_scan") == "IND_BIOMETRIC"
+        assert clf.classify_column_name("voiceprint") == "IND_BIOMETRIC"
+
+    def test_unrelated_column_does_not_route(self):
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        assert clf.classify_column_name("data") is None
+        assert clf.classify_column_name("hash") is None
+
+
+class TestGenetic:
+    DNA_VALUES = [
+        "ACGTACGTACGTACGTACGT", "GGCCAATTGGCCAATTGGCC",
+        "TTGGAACCTTGGAACCTTGG", "CCAATTGGCCAATTGGCCAA",
+        "AAGGCCTTAAGGCCTTAAGG",
+    ]
+
+    def test_dna_with_genetic_column(self):
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        r = clf.classify_sample(self.DNA_VALUES, column_name="dna_sequence")
+        assert r is not None and r.entity_type == "IND_GENETIC"
+
+    def test_dna_without_context_does_not_fire(self):
+        """DNA pattern at 0.4 must stay below 0.5 threshold without
+        context. 'shipping_code' column with ACGT-lookalike values must
+        not classify as genetic."""
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        r = clf.classify_sample(self.DNA_VALUES, column_name="shipping_code")
+        if r is not None:
+            assert r.entity_type != "IND_GENETIC"
+
+    def test_snp_id_fires_without_context(self, analyzer_engine):
+        """rs-prefixed SNP IDs at 0.85 are structurally diagnostic — fire
+        without column context."""
+        text = "the rs1234567 SNP is associated with type 2 diabetes"
+        results = [r for r in analyzer_engine.analyze(text=text, language="en") if r.entity_type == "IND_GENETIC"]
+        assert len(results) >= 1
+
+    def test_chromosome_position_fires(self, analyzer_engine):
+        text = "variant at chr1:12345-67890 causes phenotype X"
+        results = [r for r in analyzer_engine.analyze(text=text, language="en") if r.entity_type == "IND_GENETIC"]
+        assert len(results) >= 1
+
+    def test_genome_assembly_column_routes(self):
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        # "genome" hint matches column "genome_assembly" via classify_column_name
+        assert clf.classify_column_name("genome_assembly") == "IND_GENETIC"
+
+
+class TestDOB:
+    ADULT_DOBS = ["1985-03-15", "1972-08-20", "1990-11-30",
+                  "1978-04-22", "1982-09-14"]
+
+    def test_adult_dob_column_routes_to_dob(self, reference_date_2026):
+        """Column 'dob' with all-adult values: IND_CHILDRENS_DATA's
+        validate_result returns False for every value → drops → IND_DOB
+        wins via base score + column boost."""
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        r = clf.classify_sample(self.ADULT_DOBS, column_name="dob")
+        assert r is not None and r.entity_type == "IND_DOB"
+
+    def test_dob_without_column_or_context_does_not_fire(self):
+        """Bare DOB value at 0.4 below threshold without column boost."""
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        r = clf.classify_sample(self.ADULT_DOBS, column_name="data")
+        if r is not None:
+            assert r.entity_type != "IND_DOB"
+
+    def test_dob_via_column_name_fallback(self):
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        assert clf.classify_column_name("dob") == "IND_DOB"
+        assert clf.classify_column_name("date_of_birth") == "IND_DOB"
+        assert clf.classify_column_name("birth_date") == "IND_DOB"
+
+
+class TestChildrensData:
+    # Synthetic minor DOBs valid as long as the year is within a few of 2026.
+    MINOR_DOBS = ["2012-03-15", "2015-08-20", "2018-11-30",
+                  "2014-04-22", "2016-09-14"]
+    ADULT_DOBS = ["1985-03-15", "1972-08-20", "1990-11-30",
+                  "1978-04-22", "1982-09-14"]
+
+    def test_tier_1_hint_routes_to_childrens_data(self):
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        assert clf.classify_column_name("guardian") == "IND_CHILDRENS_DATA"
+        assert clf.classify_column_name("school_id") == "IND_CHILDRENS_DATA"
+        assert clf.classify_column_name("parental_consent") == "IND_CHILDRENS_DATA"
+        assert clf.classify_column_name("is_minor") == "IND_CHILDRENS_DATA"
+
+    def test_minor_dob_column_routes_to_childrens_data(self, reference_date_2026):
+        """All-minor DOBs in 'dob' column: IND_CHILDRENS_DATA's validate_
+        result returns True for every value → clamps to 1.0 → wins over
+        IND_DOB's 0.75."""
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        r = clf.classify_sample(self.MINOR_DOBS, column_name="dob")
+        assert r is not None and r.entity_type == "IND_CHILDRENS_DATA"
+
+    def test_adult_dob_column_routes_to_dob_not_childrens(self, reference_date_2026):
+        """Mirror of above: adult DOBs → IND_DOB, NOT IND_CHILDRENS_DATA."""
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        r = clf.classify_sample(self.ADULT_DOBS, column_name="dob")
+        assert r is not None and r.entity_type == "IND_DOB"
+
+    def test_mixed_dob_majority_minors_routes_to_childrens(self, reference_date_2026):
+        """3/5 minor + 2/5 adult: IND_CHILDRENS_DATA wins by majority vote."""
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        mixed = self.MINOR_DOBS[:3] + self.ADULT_DOBS[:2]
+        r = clf.classify_sample(mixed, column_name="dob")
+        assert r is not None and r.entity_type == "IND_CHILDRENS_DATA"
+
+    def test_mixed_dob_majority_adults_routes_to_dob(self, reference_date_2026):
+        """1/5 minor + 4/5 adult: IND_DOB wins (one minor vote vs four DOB)."""
+        from app.classifiers.classifier import PIIClassifier
+        clf = PIIClassifier(confidence_threshold=0.5)
+        mixed = self.MINOR_DOBS[:1] + self.ADULT_DOBS[:4]
+        r = clf.classify_sample(mixed, column_name="dob")
+        assert r is not None and r.entity_type == "IND_DOB"
+
+    def test_age_18_boundary_is_adult(self, reference_date_2026):
+        """A DOB of 2008-05-04 with reference 2026-05-04 → exactly 18 →
+        ADULT (age >= AGE_OF_MAJORITY)."""
+        from app.classifiers.indian_recognizers import _is_minor_dob
+        assert _is_minor_dob("2008-05-04") is False  # exactly 18
+        assert _is_minor_dob("2008-05-05") is True   # one day shy of 18
+
+    def test_invalid_dob_string_returns_false(self):
+        """Strings that don't parse as any supported DOB format never
+        trigger validate_result True — they're invalidated cleanly."""
+        from app.classifiers.indian_recognizers import _is_minor_dob
+        assert _is_minor_dob("not a date") is False
+        assert _is_minor_dob("32/13/2010") is False
+        assert _is_minor_dob("") is False
+
+
+class TestSchoolRecordsEndToEnd:
+    """school_records table with guardian + dob (mixed ages) + parental_consent
+    columns triggers DPDP-CHILDREN-01 at HIGH; unencrypted bumps to CRITICAL
+    via the SENSITIVE_PERSONAL tier."""
+
+    def test_childrens_data_rule_fires(self):
+        from app.compliance.dpdp_rules import DPDPRulesEngine, Severity
+        from app.scanners.base import DataStore, DataStoreType, ScanFinding
+
+        store = DataStore(
+            store_type=DataStoreType.RDS_TABLE,
+            identifier="arn:aws:rds:ap-south-1:111122223333:db:school_records",
+            display_name="school_records",
+            region="ap-south-1",
+            is_encrypted=True,
+            is_publicly_accessible=False,
+        )
+        findings = [
+            ScanFinding(
+                data_store=store, field_name="dob",
+                entity_type="IND_CHILDRENS_DATA", confidence=1.0,
+                sensitivity="SENSITIVE_PERSONAL",
+            ),
+            ScanFinding(
+                data_store=store, field_name="guardian",
+                entity_type="IND_CHILDRENS_DATA", confidence=0.5,
+                sensitivity="SENSITIVE_PERSONAL",
+            ),
+        ]
+        gaps = DPDPRulesEngine().evaluate(findings, [store])
+        kids = [g for g in gaps if g.rule_id == "DPDP-CHILDREN-01"]
+        assert len(kids) == 1
+        gap = kids[0]
+        assert gap.severity == Severity.HIGH
+        assert "Section 9" in gap.dpdp_citation
+        assert "verifiable" in gap.description.lower() or "verifiable" in gap.dpdp_citation.lower()
+        assert "school_records" in gap.affected_resources
+
+    def test_unencrypted_school_records_bumps_to_critical(self):
+        from app.compliance.dpdp_rules import DPDPRulesEngine, Severity
+        from app.scanners.base import DataStore, DataStoreType, ScanFinding
+
+        store = DataStore(
+            store_type=DataStoreType.S3_BUCKET,
+            identifier="arn:aws:s3:::leaky-school-bucket",
+            display_name="leaky-school-bucket",
+            region="ap-south-1",
+            is_encrypted=False,
+            is_publicly_accessible=False,
+        )
+        findings = [
+            ScanFinding(
+                data_store=store, field_name="dob",
+                entity_type="IND_CHILDRENS_DATA", confidence=1.0,
+                sensitivity="SENSITIVE_PERSONAL",
+            ),
+        ]
+        gaps = DPDPRulesEngine().evaluate(findings, [store])
+        unenc = [g for g in gaps if g.rule_id == "DPDP-008-4-A"]
+        assert len(unenc) == 1
+        assert unenc[0].severity == Severity.CRITICAL
+        assert any(g.rule_id == "DPDP-CHILDREN-01" for g in gaps)
+
+
+class TestBeneficiaryRecordsEndToEnd:
+    """beneficiary_records table with ration card + NREGA + EPF findings
+    triggers the unencrypted-data rule at HIGH (these are HIGH-tier, not
+    SENSITIVE_PERSONAL, so no CRITICAL bump)."""
+
+    def test_unencrypted_beneficiary_records(self):
+        from app.compliance.dpdp_rules import DPDPRulesEngine, Severity
+        from app.scanners.base import DataStore, DataStoreType, ScanFinding
+
+        store = DataStore(
+            store_type=DataStoreType.S3_BUCKET,
+            identifier="arn:aws:s3:::beneficiary-records-leaky",
+            display_name="beneficiary-records-leaky",
+            region="ap-south-1",
+            is_encrypted=False,
+            is_publicly_accessible=False,
+        )
+        findings = [
+            ScanFinding(
+                data_store=store, field_name="ration_card",
+                entity_type="IND_RATION_CARD", confidence=0.65,
+                sensitivity="HIGH",
+            ),
+            ScanFinding(
+                data_store=store, field_name="job_card",
+                entity_type="IND_NREGA_JOB_CARD", confidence=1.0,
+                sensitivity="HIGH",
+            ),
+            ScanFinding(
+                data_store=store, field_name="epf_account",
+                entity_type="IND_EPF_ACCOUNT", confidence=0.95,
+                sensitivity="HIGH",
+            ),
+        ]
+        gaps = DPDPRulesEngine().evaluate(findings, [store])
+        unenc = [g for g in gaps if g.rule_id == "DPDP-008-4-A"]
+        assert len(unenc) == 1
+        # HIGH (not CRITICAL) — none of these are SENSITIVE_PERSONAL
+        assert unenc[0].severity == Severity.HIGH
+        assert "beneficiary-records-leaky" in unenc[0].affected_resources

@@ -13,7 +13,12 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import List, Optional
 
-from app.classifiers.indian_recognizers import HEALTH_ENTITIES, PAYMENT_CARD_ENTITIES
+from app.classifiers.indian_recognizers import (
+    CHILDRENS_DATA_ENTITIES,
+    HEALTH_ENTITIES,
+    PAYMENT_CARD_ENTITIES,
+    PROTECTED_CHARACTERISTIC_ENTITIES,
+)
 from app.scanners.base import ScanFinding, DataStore, DataStoreType
 
 
@@ -64,6 +69,8 @@ class DPDPRulesEngine:
         gaps.extend(self._rule_public_exposure(findings))
         gaps.extend(self._rule_sensitive_data_safeguards(findings))
         gaps.extend(self._rule_health_data_safeguards(findings))
+        gaps.extend(self._rule_protected_characteristic_data(findings))
+        gaps.extend(self._rule_childrens_data(findings))
         gaps.extend(self._rule_payment_card_storage(findings))
         gaps.extend(self._rule_orphan_data_stores(findings, data_stores))
         gaps.extend(self._rule_cross_border_location(findings))
@@ -248,6 +255,148 @@ class DPDPRulesEngine:
             evidence={
                 "finding_count": len(health_findings),
                 "entity_types": entity_types,
+                "stores": stores,
+            },
+        )]
+
+    # ------------------------------------------------------------------
+    # Rule: Protected-characteristic data (caste, religion, sexual
+    # orientation, political affiliation, trade union membership). DPDP
+    # Section 8(4) heightened safeguards apply, and storing this data
+    # creates direct discrimination risk under Article 15 of the
+    # Constitution. The rule fires regardless of encryption / public-access
+    # state — those rules will additionally bump to CRITICAL via the
+    # SENSITIVE_PERSONAL tier when they apply.
+    # ------------------------------------------------------------------
+    def _rule_protected_characteristic_data(
+        self, findings: List[ScanFinding]
+    ) -> List[DPDPGap]:
+        protected = [f for f in findings if f.entity_type in PROTECTED_CHARACTERISTIC_ENTITIES]
+        if not protected:
+            return []
+
+        stores = sorted({f.data_store.display_name for f in protected})
+        entity_types = sorted({f.entity_type for f in protected})
+        return [DPDPGap(
+            rule_id="DPDP-PROTECTED-CHAR-01",
+            title=(
+                "Protected-characteristic data detected -- discrimination "
+                "risk; DPDP heightened safeguards and strict purpose "
+                "limitation required"
+            ),
+            description=(
+                "Data revealing caste, religion, sexual orientation, political "
+                "affiliation, or trade union membership has been detected. "
+                "Under DPDP Act 2023, this data falls within the heightened-"
+                "safeguard scope of Section 8(4) regardless of whether it is "
+                "technically classified as 'sensitive personal data.' Storing "
+                "this data creates discrimination risk under Article 15 of "
+                "the Constitution of India, which prohibits discrimination on "
+                "grounds of religion, race, caste, sex, and place of birth -- "
+                "and creates direct legal exposure if the data is used "
+                "(intentionally or via algorithmic inference) to deny "
+                "services, employment, credit, housing, or insurance.\n\n"
+                f"Affected entity types in this scan: {', '.join(entity_types)} "
+                f"across {len(stores)} data store(s)."
+            ),
+            dpdp_citation=(
+                "DPDP Act 2023, Section 4 (lawful purpose), Section 8 (data "
+                "fiduciary duties), Section 8(4) (security safeguards); DPDP "
+                "Rules 2025, Rule 6; Constitution of India, Article 15; "
+                "Transgender Persons (Protection of Rights) Act 2019 §4 "
+                "(where gender-identity data is involved)."
+            ),
+            severity=Severity.HIGH,
+            affected_resources=stores,
+            remediation=(
+                "(1) Purpose limitation (DPDP S.4): collection must serve a "
+                "specific, narrow, lawful purpose stated to the Data Principal "
+                "at consent. Generic 'analytics' or 'personalization' is not "
+                "sufficient.\n"
+                "(2) Access controls: restrict to roles with documented need. "
+                "Log every read.\n"
+                "(3) Encryption at rest (DPDP Rule 6) -- non-negotiable.\n"
+                "(4) Retention review: justify retention beyond the original "
+                "purpose, or delete.\n"
+                "(5) Algorithmic-decision audit: if any model, score, or rule "
+                "consumes this column, document the lawful basis and bias-"
+                "test outcomes.\n"
+                "(6) Where applicable, the Transgender Persons (Protection of "
+                "Rights) Act 2019 imposes additional duties for gender-"
+                "identity data."
+            ),
+            evidence={
+                "finding_count": len(protected),
+                "entity_types": entity_types,
+                "stores": stores,
+            },
+        )]
+
+    # ------------------------------------------------------------------
+    # Rule: Children's data triggers DPDP Section 9 obligations
+    # (verifiable parental consent, ban on tracking / behavioral
+    # monitoring / targeted advertising, detrimental processing
+    # prohibition). Triggered only by IND_CHILDRENS_DATA, not IND_DOB —
+    # an adult's DOB does not invoke Section 9.
+    # ------------------------------------------------------------------
+    def _rule_childrens_data(
+        self, findings: List[ScanFinding]
+    ) -> List[DPDPGap]:
+        kids = [f for f in findings if f.entity_type in CHILDRENS_DATA_ENTITIES]
+        if not kids:
+            return []
+
+        stores = sorted({f.data_store.display_name for f in kids})
+        return [DPDPGap(
+            rule_id="DPDP-CHILDREN-01",
+            title=(
+                "Children's data detected -- DPDP Section 9 verifiable "
+                "parental consent and tracking ban apply"
+            ),
+            description=(
+                "Data pertaining to data principals under 18 years of age "
+                "has been detected. DPDP Act 2023 Section 9 imposes "
+                "specific obligations on Data Fiduciaries processing "
+                "children's data:\n\n"
+                "- Verifiable parental consent (Section 9(1)) -- consent "
+                "must be obtained from the parent or lawful guardian using "
+                "a verifiable mechanism (e.g., government ID-linked "
+                "verification, video KYC, verified credit card). Self-"
+                "declaration of guardian status is not sufficient.\n"
+                "- Prohibition on tracking, behavioral monitoring, and "
+                "targeted advertising directed at children (Section 9(3)) "
+                "-- regardless of consent, these activities are banned for "
+                "child data principals.\n"
+                "- Detrimental processing prohibition (Section 9(2)) -- no "
+                "processing that is likely to cause detriment to the child.\n"
+                "- Significant Data Fiduciary additional duties (Section 10) "
+                "where applicable."
+            ),
+            dpdp_citation=(
+                "DPDP Act 2023, Section 9 (processing of personal data of "
+                "children), Section 10 (significant data fiduciaries), "
+                "Section 8(4) (security safeguards); DPDP Rules 2025 Rule 10 "
+                "(verifiable consent for children's data); Juvenile Justice "
+                "(Care and Protection of Children) Act 2015 §74 (where "
+                "applicable to identifying information of children in "
+                "conflict with law or in need of care)."
+            ),
+            severity=Severity.HIGH,
+            affected_resources=stores,
+            remediation=(
+                "(1) Audit the consent collection mechanism for "
+                "verifiability -- self-declaration is not enough.\n"
+                "(2) Confirm no tracking SDKs, analytics, or advertising "
+                "pixels are attached to data flows containing this data.\n"
+                "(3) Confirm purpose limitation: processing must be "
+                "necessary for the service and not for profiling.\n"
+                "(4) Encryption at rest and access controls (DPDP S.8(4), "
+                "Rule 6).\n"
+                "(5) Retention review: delete when service relationship "
+                "ends or when the child reaches majority and re-consents."
+            ),
+            evidence={
+                "finding_count": len(kids),
                 "stores": stores,
             },
         )]
