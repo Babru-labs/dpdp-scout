@@ -34,3 +34,19 @@ works and avoids tuning numeric thresholds.
 **First noted:** SMOKE_TEST_REPORT_v2.md, smoke test v2 (2026-04-25)  
 **Severity:** LOW -- false positive, no missed PII  
 **Blocking merge:** No (deferred by user after v2 smoke test)
+
+---
+
+## BUG-008 -- xhtml2pdf transitive cairo dependency [LOW]
+
+Investigate `xhtml2pdf`'s transitive cairo dependency. The original selection
+rationale (pure Python, no GTK) no longer holds after `svglib` upstream drift:
+`xhtml2pdf 0.2.17` -> `svglib >=1.2.1` -> `rlpycairo >=0.4.0` -> `pycairo >=1.20.0`.
+On macOS, `pip install` now requires `brew install pkg-config cairo pango libffi`
+before the install will succeed. When migrating to WeasyPrint later, this
+becomes moot. Until then, document the cairo requirement clearly (done in
+`backend/CLAUDE.md` Platform Notes).
+
+**First noted:** macOS dev env setup (2026-04-29)  
+**Severity:** LOW -- one-time setup friction, not a runtime issue  
+**Blocking merge:** No

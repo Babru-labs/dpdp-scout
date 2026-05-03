@@ -7,6 +7,7 @@ _See [/CLAUDE.md](/CLAUDE.md) for product context, roadmap, and business decisio
 - **Python 3.13** is the supported runtime. Tested and green on Python 3.13.3 / Windows 11.
 - **spaCy 3.8.14** is pinned (not 3.7.5). spaCy 3.7.x has no pre-built wheel for Python 3.13 and fails to compile from source on Windows (requires LLVM/clang for `blis`). 3.8.x ships native wheels.
 - **ASCII-only output in CLI scripts.** Windows uses cp1252 by default; Unicode characters like `→` or `⚡` cause `UnicodeEncodeError`. Use plain ASCII equivalents (`->`, `**`) in any `print()` output.
+- **macOS setup** requires `brew install pkg-config cairo pango libffi` before `pip install` — `xhtml2pdf`'s `svglib` transitively depends on `pycairo`. Linux/Docker doesn't need this (libs typically present); Windows wheels avoid the issue.
 
 ## Commands
 
