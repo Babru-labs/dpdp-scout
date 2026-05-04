@@ -76,6 +76,66 @@ class Settings(BaseSettings):
     )
 
     # ------------------------------------------------------------------
+    # Auth (Level 1: email + password + HttpOnly cookie JWT)
+    # ------------------------------------------------------------------
+    jwt_secret: str = Field(
+        ...,
+        description=(
+            "Secret used to sign JWTs. MUST be set in production. Generate "
+            "a fresh value with: "
+            "python -c 'import secrets; print(secrets.token_urlsafe(64))'"
+        ),
+    )
+    jwt_lifetime_seconds: int = Field(
+        default=60 * 60 * 24 * 7,  # 7 days
+        description="JWT lifetime. Cookie expiry matches.",
+    )
+    cookie_domain: Optional[str] = Field(
+        default=None,
+        description=(
+            "Cookie domain. None = host-only (good for localhost). In prod "
+            "set to a parent domain like '.example.com' so api.example.com "
+            "and app.example.com share the cookie."
+        ),
+    )
+    cookie_secure: bool = Field(
+        default=False,
+        description=(
+            "Set Secure flag on cookie. False for localhost dev. "
+            "MUST be True in production (HTTPS only)."
+        ),
+    )
+    cookie_samesite: str = Field(
+        default="lax",
+        description="SameSite cookie policy. 'lax' for dev. 'strict' or 'none' in prod.",
+    )
+
+    # ------------------------------------------------------------------
+    # Email (Resend transactional)
+    # ------------------------------------------------------------------
+    resend_api_key: Optional[str] = Field(
+        default=None,
+        description=(
+            "Resend API key. None = email is logged to stderr instead of "
+            "sent (StubSender used in dev + tests)."
+        ),
+    )
+    resend_from_email: str = Field(
+        default="onboarding@resend.dev",
+        description=(
+            "From address. Use Resend's onboarding sandbox until a real "
+            "domain is verified."
+        ),
+    )
+    app_url: str = Field(
+        default="http://localhost:3000",
+        description=(
+            "Public URL of the frontend. Used to build links in "
+            "transactional emails (e.g., the password-reset URL)."
+        ),
+    )
+
+    # ------------------------------------------------------------------
     # Logging
     # ------------------------------------------------------------------
     log_level: str = Field(default="INFO")

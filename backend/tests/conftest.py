@@ -208,3 +208,42 @@ async def client(setup_database):
     db_module.async_session_factory = original_factory
     await engine.dispose()
     await _truncate_all()
+
+
+# ---------------------------------------------------------------------------
+# Authenticated client — for tests that hit protected routes (post-Prompt-2b).
+# Registers a fresh user and logs in so the AsyncClient carries the auth
+# cookie automatically. Use this in tests that previously used `client` for
+# /api/connections, /api/scans, /api/users/me etc.
+# ---------------------------------------------------------------------------
+# email-validator rejects .test, .invalid, .local TLDs (reserved per RFC 6761).
+# Use the standard example.com domain that's reserved for documentation.
+TEST_USER_EMAIL = "test@example.com"
+TEST_USER_PASSWORD = "test-password-12345"
+
+
+@pytest.fixture
+async def authenticated_client(client):
+    """`client` already wires DB + default org. Layer auth on top: register
+    the test user (if not already present) and log in. Cookie sticks on
+    the AsyncClient for the rest of the test."""
+    # Register — 201 on first call, 400 on subsequent (idempotent here
+    # because each test wipes DB; if a prior test left rows, the post-test
+    # _truncate_all clears users too).
+    reg = await client.post(
+        "/api/auth/register",
+        json={
+            "email": TEST_USER_EMAIL,
+            "password": TEST_USER_PASSWORD,
+            "name": "Test User",
+        },
+    )
+    assert reg.status_code in (201, 400), f"register: {reg.status_code} {reg.text}"
+
+    # Log in (form-encoded, per OAuth2-password convention used by fastapi-users)
+    login = await client.post(
+        "/api/auth/login",
+        data={"username": TEST_USER_EMAIL, "password": TEST_USER_PASSWORD},
+    )
+    assert login.status_code == 204, f"login: {login.status_code} {login.text}"
+    yield client

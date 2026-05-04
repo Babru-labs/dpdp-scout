@@ -1,10 +1,23 @@
 # Import all models here so Alembic's autogenerate can find them.
-from app.models.base import Base
-from app.models.organization import Organization
 from app.models.aws_connection import AWSConnection
-from app.models.scan import Scan
+from app.models.base import Base
 from app.models.data_store import ScannedDataStore
 from app.models.finding import Finding
 from app.models.gap import Gap
+from app.models.membership import Membership, MembershipRole
+from app.models.organization import Organization
+from app.models.scan import Scan
+from app.models.user import User
 
-__all__ = ["Base", "Organization", "AWSConnection", "Scan", "ScannedDataStore", "Finding", "Gap"]
+__all__ = [
+    "Base",
+    "Organization",
+    "AWSConnection",
+    "Scan",
+    "ScannedDataStore",
+    "Finding",
+    "Gap",
+    "User",
+    "Membership",
+    "MembershipRole",
+]

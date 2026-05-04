@@ -30,6 +30,18 @@ sqlparse==0.5.1
 # native libraries not available on Windows without MSYS2.
 xhtml2pdf==0.2.17
 
+# Auth (Level 1) — fastapi-users 15.x uses pwdlib (not passlib).
+fastapi-users[sqlalchemy]==15.0.5
+fastapi-users-db-sqlalchemy==7.0.0
+pwdlib==0.3.0
+bcrypt==5.0.0
+pyjwt==2.12.1
+python-multipart==0.0.27  # form-encoded login bodies
+email-validator==2.3.0
+
+# Email (Resend transactional)
+resend==2.29.0
+
 # Utilities
 tenacity==9.0.0  # retries for flaky AWS calls
 structlog==24.4.0  # structured logging

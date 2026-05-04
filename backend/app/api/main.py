@@ -15,9 +15,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
 
 from app.api.routers import connections, health, scans
+from app.auth.backend import auth_backend
+from app.auth.users import fastapi_users
 from app.config import settings
 from app.db.session import get_session
 from app.models import Organization
+from app.schemas.users import UserCreate, UserRead, UserUpdate
 
 
 # Uvicorn's LOGGING_CONFIG leaves the root logger without handlers, so
@@ -75,3 +78,27 @@ app.add_middleware(
 app.include_router(connections.router)
 app.include_router(scans.router)
 app.include_router(health.router)
+
+# fastapi-users routers — login, logout, register, password-reset, /users/me.
+# Email verification routes intentionally NOT mounted (Level 1 doesn't gate
+# on is_verified). Mount them when adding email verification.
+app.include_router(
+    fastapi_users.get_auth_router(auth_backend),
+    prefix="/api/auth",
+    tags=["auth"],
+)
+app.include_router(
+    fastapi_users.get_register_router(UserRead, UserCreate),
+    prefix="/api/auth",
+    tags=["auth"],
+)
+app.include_router(
+    fastapi_users.get_reset_password_router(),
+    prefix="/api/auth",
+    tags=["auth"],
+)
+app.include_router(
+    fastapi_users.get_users_router(UserRead, UserUpdate),
+    prefix="/api/users",
+    tags=["users"],
+)

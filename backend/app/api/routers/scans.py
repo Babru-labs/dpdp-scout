@@ -20,6 +20,7 @@ from sqlalchemy.orm import selectinload
 
 from app.api.background import run_scan_task
 from app.api.dependencies import get_default_org_id, parse_uuid
+from app.auth.users import current_user
 from app.db.session import get_db
 from app.models import AWSConnection, Finding, Gap, Scan
 from app.reports.scan_report import generate_scan_pdf
@@ -27,7 +28,14 @@ from app.schemas.scans import ScanCreateRequest, ScanResponse
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/scans", tags=["scans"])
+# Every route here requires authentication. Data scoping (per-org) lands
+# in Prompt 3 — for now, all authenticated users see the same default-org
+# data.
+router = APIRouter(
+    prefix="/api/scans",
+    tags=["scans"],
+    dependencies=[Depends(current_user)],
+)
 
 
 # ---------------------------------------------------------------------------

@@ -20,6 +20,7 @@ from app.api.dependencies import (
     get_default_org_id,
     parse_uuid,
 )
+from app.auth.users import current_user
 from app.config import settings
 from app.db.session import get_db
 from app.models import AWSConnection, Finding, Gap, Scan
@@ -29,7 +30,13 @@ from app.schemas.connections import (
 )
 from app.scanners.aws_scanner import verify_role_assumption
 
-router = APIRouter(prefix="/api/connections", tags=["connections"])
+# Every route in this router requires authentication. Data is still scoped
+# to app.state.default_org_id (Prompt 3 will switch this to the user's org).
+router = APIRouter(
+    prefix="/api/connections",
+    tags=["connections"],
+    dependencies=[Depends(current_user)],
+)
 
 
 # ---------------------------------------------------------------------------

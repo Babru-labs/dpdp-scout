@@ -7,9 +7,18 @@ import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { ScanTable, ScanTableSkeleton } from "@/components/scans/ScanTable";
 import { EmptyState } from "@/components/shared/EmptyState";
+import { RequireAuth } from "@/components/auth/RequireAuth";
 import { api } from "@/lib/api";
 
 export default function ScansPage() {
+  return (
+    <RequireAuth>
+      <ScansPageInner />
+    </RequireAuth>
+  );
+}
+
+function ScansPageInner() {
   const { data: scans, isLoading, isError } = useQuery({
     queryKey: ["scans"],
     queryFn: api.scans.list,

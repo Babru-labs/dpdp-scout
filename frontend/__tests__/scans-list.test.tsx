@@ -9,6 +9,18 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/scans",
 }));
 
+// ScansPage is now wrapped in <RequireAuth>; mock useAuth as authenticated
+// so the page renders its content.
+vi.mock("@/components/auth/AuthProvider", () => ({
+  useAuth: () => ({
+    user: { id: "u1", email: "test@example.com", name: "Test User", is_active: true, is_superuser: false, is_verified: true },
+    isLoading: false,
+    isAuthenticated: true,
+    refetch: vi.fn(),
+    logout: vi.fn(),
+  }),
+}));
+
 vi.mock("next/link", () => ({
   default: ({ href, children, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) =>
     <a href={href} {...props}>{children}</a>,

@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { Activity, Link2, Shield } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { Activity, Link2, LogOut, Shield, User as UserIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/components/auth/AuthProvider";
 
 const NAV = [
   { href: "/scans", label: "Scans", icon: Activity },
@@ -12,6 +13,13 @@ const NAV = [
 
 export function Sidebar() {
   const pathname = usePathname();
+  const router = useRouter();
+  const { user, logout } = useAuth();
+
+  async function handleLogout() {
+    await logout();
+    router.replace("/login");
+  }
 
   return (
     <aside className="flex h-full w-[220px] shrink-0 flex-col border-r border-sidebar-border bg-sidebar">
@@ -45,6 +53,26 @@ export function Sidebar() {
           );
         })}
       </nav>
+
+      {/* User block */}
+      {user && (
+        <div className="border-t border-sidebar-border px-3 py-3">
+          <Link
+            href="/account"
+            className="flex items-center gap-3 rounded px-3 py-2 text-xs text-sidebar-foreground hover:bg-accent hover:text-accent-foreground"
+          >
+            <UserIcon className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{user.name || user.email}</span>
+          </Link>
+          <button
+            onClick={handleLogout}
+            className="mt-1 flex w-full items-center gap-3 rounded px-3 py-2 text-xs text-sidebar-foreground hover:bg-accent hover:text-accent-foreground"
+          >
+            <LogOut className="h-3.5 w-3.5 shrink-0" />
+            Sign out
+          </button>
+        </div>
+      )}
     </aside>
   );
 }
