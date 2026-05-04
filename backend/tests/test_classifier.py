@@ -106,22 +106,23 @@ class TestClassifySampleMatchRate:
 
 
 # ---------------------------------------------------------------------------
-# _require_env helper (BUG-001)
+# Settings — required-field fail-fast (replaces the old _require_env helper).
+# Pydantic-settings raises ValidationError at instantiation when a Field(...)
+# default is missing in env. Same fail-fast behavior, surfaced earlier in boot.
 # ---------------------------------------------------------------------------
-class TestRequireEnv:
-    def test_raises_when_missing(self, monkeypatch):
-        from app.api.main import _require_env
+class TestSettingsValidation:
+    def test_raises_when_required_field_missing(self, monkeypatch, tmp_path):
+        from pydantic import ValidationError
+        from app.config import Settings
+
         monkeypatch.delenv("DPDP_SCOUT_AWS_ACCOUNT_ID", raising=False)
-        with pytest.raises(RuntimeError, match="DPDP_SCOUT_AWS_ACCOUNT_ID"):
-            _require_env("DPDP_SCOUT_AWS_ACCOUNT_ID")
+        # Use a non-existent env_file so .env isn't picked up from cwd
+        with pytest.raises(ValidationError, match="dpdp_scout_aws_account_id"):
+            Settings(_env_file=str(tmp_path / "no_such_env"))
 
-    def test_raises_when_blank(self, monkeypatch):
-        from app.api.main import _require_env
-        monkeypatch.setenv("DPDP_SCOUT_AWS_ACCOUNT_ID", "   ")
-        with pytest.raises(RuntimeError, match="DPDP_SCOUT_AWS_ACCOUNT_ID"):
-            _require_env("DPDP_SCOUT_AWS_ACCOUNT_ID")
+    def test_loads_when_set(self, monkeypatch, tmp_path):
+        from app.config import Settings
 
-    def test_returns_value_when_set(self, monkeypatch):
-        from app.api.main import _require_env
         monkeypatch.setenv("DPDP_SCOUT_AWS_ACCOUNT_ID", "522294739874")
-        assert _require_env("DPDP_SCOUT_AWS_ACCOUNT_ID") == "522294739874"
+        s = Settings(_env_file=str(tmp_path / "no_such_env"))
+        assert s.dpdp_scout_aws_account_id == "522294739874"

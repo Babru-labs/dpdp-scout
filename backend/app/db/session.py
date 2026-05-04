@@ -1,23 +1,16 @@
-import os
+"""SQLAlchemy async engine + session factory.
+
+Database URL flows from `app.config.settings`. URL normalization
+(postgresql:// -> postgresql+asyncpg://) is handled in Settings's
+field validator, not here.
+"""
 from contextlib import asynccontextmanager
 
-from dotenv import load_dotenv
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-load_dotenv()
+from app.config import settings
 
-_raw_url = os.environ.get(
-    "DATABASE_URL",
-    "postgresql+asyncpg://postgres:postgres@localhost:5432/dpdp_scout",
-)
-# Normalise plain postgresql:// URLs produced by some tooling (e.g. Heroku)
-DATABASE_URL = (
-    _raw_url.replace("postgresql://", "postgresql+asyncpg://", 1)
-    if _raw_url.startswith("postgresql://")
-    else _raw_url
-)
-
-engine = create_async_engine(DATABASE_URL, echo=False, pool_pre_ping=True)
+engine = create_async_engine(settings.database_url, echo=False, pool_pre_ping=True)
 async_session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
 
