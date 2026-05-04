@@ -12,15 +12,12 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import select
 
-from app.api.routers import connections, health, scans
+from app.api.routers import connections, health, scans, users
 from app.auth.backend import auth_backend
 from app.auth.users import fastapi_users
 from app.config import settings
-from app.db.session import get_session
-from app.models import Organization
-from app.schemas.users import UserCreate, UserRead, UserUpdate
+from app.schemas.users import UserRead, UserUpdate  # noqa: F401  (UserCreate kept in schemas for future re-enable of register router)
 
 
 # Uvicorn's LOGGING_CONFIG leaves the root logger without handlers, so
@@ -36,27 +33,17 @@ _app_logger.setLevel(settings.log_level)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Boot-time setup: stash AWS account ID and the default-org UUID
-    on app.state so dependencies can read them per request.
+    """Boot-time setup: stash AWS account ID on app.state so the
+    cloudformation route can read it.
 
-    PROMPT 2b NOTE: the default-org bootstrap goes away when real users
-    + memberships replace `app.state.default_org_id`. Don't refactor it
-    prematurely; the dependency seam is in app.api.dependencies.
+    Multi-tenancy note: the default-org bootstrap is gone. Org context
+    flows through app.api.dependencies.current_org per request, derived
+    from the authenticated user's memberships. The legacy 'default' org
+    row from migration 0001 still sits in the DB but no runtime code
+    references it. New customers are onboarded via
+    scripts/create_customer.py, not via API.
     """
     app.state.aws_account_id = settings.dpdp_scout_aws_account_id
-
-    async with get_session() as session:
-        result = await session.execute(
-            select(Organization).where(
-                Organization.name == "default", Organization.not_deleted()
-            )
-        )
-        org = result.scalar_one_or_none()
-        if not org:
-            org = Organization(name="default")
-            session.add(org)
-            await session.commit()
-        app.state.default_org_id = org.id
     yield
 
 
@@ -78,6 +65,7 @@ app.add_middleware(
 app.include_router(connections.router)
 app.include_router(scans.router)
 app.include_router(health.router)
+app.include_router(users.router)  # /api/users/me/memberships (multi-tenancy)
 
 # fastapi-users routers — login, logout, register, password-reset, /users/me.
 # Email verification routes intentionally NOT mounted (Level 1 doesn't gate
@@ -87,11 +75,20 @@ app.include_router(
     prefix="/api/auth",
     tags=["auth"],
 )
-app.include_router(
-    fastapi_users.get_register_router(UserRead, UserCreate),
-    prefix="/api/auth",
-    tags=["auth"],
-)
+# Self-registration is intentionally disabled (closed-beta posture).
+# New customers are onboarded via scripts/create_customer.py, which
+# atomically creates User + Organization + Membership(role=admin).
+#
+# When opening to public signup (Prompt 9 + SSO), re-enable this router
+# AND add: captcha or rate limiting; email verification gate; a
+# UserManager.on_after_register hook that creates a fresh Organization
+# + admin Membership for the new user.
+#
+# app.include_router(
+#     fastapi_users.get_register_router(UserRead, UserCreate),
+#     prefix="/api/auth",
+#     tags=["auth"],
+# )
 app.include_router(
     fastapi_users.get_reset_password_router(),
     prefix="/api/auth",

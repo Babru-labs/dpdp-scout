@@ -120,7 +120,7 @@ class TestGetScan:
 
         Session = async_sessionmaker(test_engine, expire_on_commit=False)
         async with Session() as s:
-            org = await s.scalar(select(Organization).where(Organization.name == "default"))
+            org = authenticated_client.test_org
             assert org is not None
 
             now = datetime.utcnow()
@@ -203,7 +203,7 @@ class TestListScans:
 
         Session = async_sessionmaker(test_engine, expire_on_commit=False)
         async with Session() as s:
-            org = await s.scalar(select(Organization).where(Organization.name == "default"))
+            org = authenticated_client.test_org
             now = datetime.utcnow()
             scan = Scan(
                 org_id=org.id,
@@ -273,7 +273,7 @@ class TestListScans:
 
         Session = async_sessionmaker(test_engine, expire_on_commit=False)
         async with Session() as s:
-            org = await s.scalar(select(Organization).where(Organization.name == "default"))
+            org = authenticated_client.test_org
             now = datetime.utcnow()
             scan_visible = Scan(
                 org_id=org.id,

@@ -37,3 +37,36 @@ considered for stripping (see
 **Determinism:** RNG seed is fixed (default 42). Repeated runs with the
 same arguments produce identical output. Override with `--seed <n>` if
 you need to vary.
+
+## create_customer.py
+
+Onboards a new customer atomically: creates a User, an Organization, and
+an admin Membership linking them. Closed-beta replacement for the
+disabled self-registration endpoint.
+
+**Usage:**
+```bash
+python -m scripts.create_customer \
+    --email customer@acme.com \
+    --org-name "Acme Corp" \
+    --name "Jane Doe"
+```
+Prompts for an initial password (no echo) unless `--password` is provided.
+Sends a welcome email; in dev (no `RESEND_API_KEY`) the email is logged
+to stderr via the StubSender and the temp password is included inline.
+In prod (real Resend) the password is printed to stdout for the operator
+to share out-of-band.
+
+**Idempotency:** refuses to create a user whose email already exists, or
+an org whose name already exists.
+
+## promote_to_superuser.py
+
+Sets `is_superuser=True` on a user, by email.
+
+```bash
+python -m scripts.promote_to_superuser --email founder@example.com
+```
+
+Useful when granting yourself superuser access without hand-editing the
+DB. Idempotent.

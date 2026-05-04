@@ -1,12 +1,26 @@
 """
 Connection routes — register, verify, list, get, delete + serve the
 CloudFormation template that customers deploy in their AWS account.
+
+Every route is org-scoped: the active org comes from
+`current_membership` (X-Org-Id header or first membership). Cross-org
+probing returns 404 (same status as "doesn't exist") so existence isn't
+leaked.
+
+RBAC matrix:
+  POST /api/connections                    admin   (grants AWS access)
+  GET  /api/connections                    viewer+
+  GET  /api/connections/{id}               viewer+
+  POST /api/connections/{id}/verify        admin
+  DELETE /api/connections/{id}             admin
+  GET  /api/connections/{id}/cloudformation viewer+
 """
 from __future__ import annotations
 
 import secrets
 import uuid
 from datetime import datetime
+from typing import Annotated
 from urllib.parse import quote
 
 from botocore.exceptions import ClientError
@@ -16,27 +30,22 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import (
+    current_membership,
     get_aws_account_id,
-    get_default_org_id,
     parse_uuid,
+    require_role,
 )
-from app.auth.users import current_user
 from app.config import settings
 from app.db.session import get_db
 from app.models import AWSConnection, Finding, Gap, Scan
+from app.models.membership import Membership, MembershipRole
 from app.schemas.connections import (
     ConnectionCreateRequest,
     ConnectionVerifyRequest,
 )
 from app.scanners.aws_scanner import verify_role_assumption
 
-# Every route in this router requires authentication. Data is still scoped
-# to app.state.default_org_id (Prompt 3 will switch this to the user's org).
-router = APIRouter(
-    prefix="/api/connections",
-    tags=["connections"],
-    dependencies=[Depends(current_user)],
-)
+router = APIRouter(prefix="/api/connections", tags=["connections"])
 
 
 # ---------------------------------------------------------------------------
@@ -129,13 +138,7 @@ Outputs:
 
 
 def _launch_stack_url(connection: AWSConnection) -> str | None:
-    """Build the AWS Console 'Launch Stack' URL for one-click CFN deployment.
-
-    Requires settings.dpdp_scout_cfn_template_s3_url to point to the S3-hosted
-    generic template (ExternalId as a required Parameter, no Default). Returns
-    None when the setting is absent so callers can surface a clear
-    'not yet configured' signal.
-    """
+    """Build the AWS Console 'Launch Stack' URL for one-click CFN deployment."""
     s3_url = settings.dpdp_scout_cfn_template_s3_url
     if not s3_url:
         return None
@@ -157,19 +160,38 @@ def _connection_status(c: AWSConnection) -> str:
     return "failed"
 
 
+async def _get_connection_for_org(
+    connection_id: uuid.UUID,
+    org_id: uuid.UUID,
+    db: AsyncSession,
+) -> AWSConnection:
+    """Fetch a connection by id AND org_id together. Filtering by org_id
+    prevents cross-org probing — a user gets the same 404 whether the
+    connection doesn't exist or simply belongs to another org."""
+    result = await db.scalar(
+        select(AWSConnection)
+        .where(AWSConnection.id == connection_id)
+        .where(AWSConnection.org_id == org_id)
+        .where(AWSConnection.not_deleted())
+    )
+    if result is None:
+        raise HTTPException(status_code=404, detail="Connection not found")
+    return result
+
+
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
 @router.post("", status_code=201)
 async def create_connection(
     request: ConnectionCreateRequest,
-    db: AsyncSession = Depends(get_db),
-    org_id: uuid.UUID = Depends(get_default_org_id),
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[Membership, Depends(require_role(MembershipRole.ADMIN))],
 ):
     """Register a cross-account IAM role. Returns the external_id and a
     CloudFormation template URL the customer deploys in their AWS account."""
     connection = AWSConnection(
-        org_id=org_id,
+        org_id=membership.org_id,
         name=request.name,
         external_id=secrets.token_urlsafe(32),
         region=request.region,
@@ -189,15 +211,15 @@ async def create_connection(
 
 @router.get("")
 async def list_connections(
-    db: AsyncSession = Depends(get_db),
-    org_id: uuid.UUID = Depends(get_default_org_id),
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[Membership, Depends(current_membership)],
 ):
+    """List connections for the current org. Viewer+ — every authenticated
+    user with an active membership in the org can read."""
     rows = await db.scalars(
         select(AWSConnection)
-        .where(
-            AWSConnection.org_id == org_id,
-            AWSConnection.not_deleted(),
-        )
+        .where(AWSConnection.org_id == membership.org_id)
+        .where(AWSConnection.not_deleted())
         .order_by(AWSConnection.created_at.desc())
     )
     return [
@@ -218,17 +240,12 @@ async def list_connections(
 @router.get("/{connection_id}")
 async def get_connection(
     connection_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[Membership, Depends(current_membership)],
 ):
     """Return a single connection with its scan history (cap 50, most recent first)."""
     uid = parse_uuid(connection_id)
-    connection = await db.scalar(
-        select(AWSConnection).where(
-            AWSConnection.id == uid, AWSConnection.not_deleted()
-        )
-    )
-    if not connection:
-        raise HTTPException(status_code=404, detail="Connection not found")
+    connection = await _get_connection_for_org(uid, membership.org_id, db)
 
     findings_sq = (
         select(func.count(Finding.id))
@@ -283,17 +300,12 @@ async def get_connection(
 async def verify_connection(
     connection_id: str,
     request: ConnectionVerifyRequest,
-    db: AsyncSession = Depends(get_db),
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[Membership, Depends(require_role(MembershipRole.ADMIN))],
 ):
     """Store the IAM role ARN and verify it with AssumeRole + GetCallerIdentity."""
     uid = parse_uuid(connection_id)
-    connection = await db.scalar(
-        select(AWSConnection).where(
-            AWSConnection.id == uid, AWSConnection.not_deleted()
-        )
-    )
-    if not connection:
-        raise HTTPException(status_code=404, detail="Connection not found")
+    connection = await _get_connection_for_org(uid, membership.org_id, db)
 
     connection.role_arn = request.role_arn
     try:
@@ -312,17 +324,12 @@ async def verify_connection(
 @router.delete("/{connection_id}", status_code=204)
 async def delete_connection(
     connection_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[Membership, Depends(require_role(MembershipRole.ADMIN))],
 ):
     """Soft-delete a connection. Scan history is preserved."""
     uid = parse_uuid(connection_id)
-    connection = await db.scalar(
-        select(AWSConnection).where(
-            AWSConnection.id == uid, AWSConnection.not_deleted()
-        )
-    )
-    if not connection:
-        raise HTTPException(status_code=404, detail="Connection not found")
+    connection = await _get_connection_for_org(uid, membership.org_id, db)
     connection.deleted_at = datetime.utcnow()
     await db.commit()
     return Response(status_code=204)
@@ -331,18 +338,13 @@ async def delete_connection(
 @router.get("/{connection_id}/cloudformation")
 async def get_cloudformation_template(
     connection_id: str,
-    db: AsyncSession = Depends(get_db),
-    aws_account_id: str = Depends(get_aws_account_id),
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[Membership, Depends(current_membership)],
+    aws_account_id: Annotated[str, Depends(get_aws_account_id)],
 ):
     """Return a ready-to-deploy CloudFormation YAML with external_id pre-filled."""
     uid = parse_uuid(connection_id)
-    connection = await db.scalar(
-        select(AWSConnection).where(
-            AWSConnection.id == uid, AWSConnection.not_deleted()
-        )
-    )
-    if not connection:
-        raise HTTPException(status_code=404, detail="Connection not found")
+    connection = await _get_connection_for_org(uid, membership.org_id, db)
 
     template = _CFN_TEMPLATE.replace("DPDP_SCOUT_ACCOUNT_ID", aws_account_id)
     template = template.replace("DPDP_SCOUT_EXTERNAL_ID", connection.external_id)

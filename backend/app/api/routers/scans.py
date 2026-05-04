@@ -3,6 +3,15 @@ Scan routes — kick off a scan, poll status, list, export PDF.
 
 The actual scan execution lives in app.api.background.run_scan_task; this
 router only wires HTTP I/O around it.
+
+RBAC matrix:
+  POST /api/scans                  member+   (running scans is normal work)
+  GET  /api/scans                  viewer+
+  GET  /api/scans/{id}             viewer+
+  GET  /api/scans/{id}/pdf         viewer+
+
+Tenant scoping: every query filters by org_id derived from the active
+membership; cross-org probing returns 404 (same as not-exist).
 """
 from __future__ import annotations
 
@@ -10,6 +19,7 @@ import asyncio
 import logging
 import uuid
 from datetime import datetime
+from typing import Annotated
 
 import uuid6
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
@@ -19,23 +29,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.background import run_scan_task
-from app.api.dependencies import get_default_org_id, parse_uuid
-from app.auth.users import current_user
+from app.api.dependencies import (
+    current_membership,
+    parse_uuid,
+    require_role,
+)
 from app.db.session import get_db
 from app.models import AWSConnection, Finding, Gap, Scan
+from app.models.membership import Membership, MembershipRole
 from app.reports.scan_report import generate_scan_pdf
 from app.schemas.scans import ScanCreateRequest, ScanResponse
 
 logger = logging.getLogger(__name__)
 
-# Every route here requires authentication. Data scoping (per-org) lands
-# in Prompt 3 — for now, all authenticated users see the same default-org
-# data.
-router = APIRouter(
-    prefix="/api/scans",
-    tags=["scans"],
-    dependencies=[Depends(current_user)],
-)
+router = APIRouter(prefix="/api/scans", tags=["scans"])
 
 
 # ---------------------------------------------------------------------------
@@ -89,6 +96,35 @@ def _serialize_scan(scan: Scan) -> dict:
     }
 
 
+async def _get_scan_for_org(
+    scan_id: uuid.UUID,
+    org_id: uuid.UUID,
+    db: AsyncSession,
+    *,
+    eager_connection: bool = False,
+) -> Scan:
+    """Fetch a scan by id AND org_id together — same cross-org probe-prevention
+    pattern as connections._get_connection_for_org."""
+    options = [
+        selectinload(Scan.findings).selectinload(Finding.data_store),
+        selectinload(Scan.gaps),
+        selectinload(Scan.data_stores),
+    ]
+    if eager_connection:
+        options.append(selectinload(Scan.connection))
+
+    scan = await db.scalar(
+        select(Scan)
+        .options(*options)
+        .where(Scan.id == scan_id)
+        .where(Scan.org_id == org_id)
+        .where(Scan.not_deleted())
+    )
+    if not scan:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    return scan
+
+
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
@@ -96,16 +132,20 @@ def _serialize_scan(scan: Scan) -> dict:
 async def start_scan(
     request: ScanCreateRequest,
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
-    org_id: uuid.UUID = Depends(get_default_org_id),
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[Membership, Depends(require_role(MembershipRole.MEMBER))],
 ):
     """Kick off a scan using a registered connection. Returns immediately;
     poll GET /api/scans/{scan_id} for results."""
     connection_uid = parse_uuid(request.connection_id)
+
+    # Verify the connection exists AND belongs to the current org. Same
+    # 404-on-cross-org-probe pattern as connections.py.
     connection = await db.scalar(
-        select(AWSConnection).where(
-            AWSConnection.id == connection_uid, AWSConnection.not_deleted()
-        )
+        select(AWSConnection)
+        .where(AWSConnection.id == connection_uid)
+        .where(AWSConnection.org_id == membership.org_id)
+        .where(AWSConnection.not_deleted())
     )
     if not connection:
         raise HTTPException(status_code=404, detail="Connection not found")
@@ -113,7 +153,7 @@ async def start_scan(
     scan_id = uuid6.uuid7()
     scan = Scan(
         id=scan_id,
-        org_id=org_id,
+        org_id=membership.org_id,
         connection_id=connection_uid,
         status="running",
         started_at=datetime.utcnow(),
@@ -122,7 +162,12 @@ async def start_scan(
     db.add(scan)
     await db.commit()
 
-    background_tasks.add_task(run_scan_task, scan_id, connection_uid, request.sample_size)
+    background_tasks.add_task(
+        run_scan_task,
+        scan_id,
+        connection_uid,
+        request.sample_size,
+    )
 
     return ScanResponse(
         scan_id=str(scan_id),
@@ -132,19 +177,13 @@ async def start_scan(
 
 
 @router.get("/{scan_id}")
-async def get_scan(scan_id: str, db: AsyncSession = Depends(get_db)):
+async def get_scan(
+    scan_id: str,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[Membership, Depends(current_membership)],
+):
     uid = parse_uuid(scan_id)
-    scan = await db.scalar(
-        select(Scan)
-        .options(
-            selectinload(Scan.findings).selectinload(Finding.data_store),
-            selectinload(Scan.gaps),
-            selectinload(Scan.data_stores),
-        )
-        .where(Scan.id == uid, Scan.not_deleted())
-    )
-    if not scan:
-        raise HTTPException(status_code=404, detail="Scan not found")
+    scan = await _get_scan_for_org(uid, membership.org_id, db)
 
     if scan.status == "running":
         return {"scan_id": scan_id, "status": "running"}
@@ -154,21 +193,15 @@ async def get_scan(scan_id: str, db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/{scan_id}/pdf")
-async def export_scan_pdf(scan_id: str, db: AsyncSession = Depends(get_db)):
+async def export_scan_pdf(
+    scan_id: str,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[Membership, Depends(current_membership)],
+):
     """Return a branded PDF compliance report for a completed scan."""
     uid = parse_uuid(scan_id)
-    scan = await db.scalar(
-        select(Scan)
-        .options(
-            selectinload(Scan.findings).selectinload(Finding.data_store),
-            selectinload(Scan.gaps),
-            selectinload(Scan.data_stores),
-            selectinload(Scan.connection),
-        )
-        .where(Scan.id == uid, Scan.not_deleted())
-    )
-    if not scan:
-        raise HTTPException(status_code=404, detail="Scan not found")
+    scan = await _get_scan_for_org(uid, membership.org_id, db, eager_connection=True)
+
     if scan.status != "complete":
         raise HTTPException(
             status_code=400,
@@ -197,8 +230,8 @@ async def export_scan_pdf(scan_id: str, db: AsyncSession = Depends(get_db)):
 
 @router.get("")
 async def list_scans(
-    db: AsyncSession = Depends(get_db),
-    org_id: uuid.UUID = Depends(get_default_org_id),
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[Membership, Depends(current_membership)],
 ):
     findings_sq = (
         select(func.count(Finding.id))
@@ -221,7 +254,7 @@ async def list_scans(
             gaps_sq.label("gaps_count"),
         )
         .outerjoin(AWSConnection, Scan.connection_id == AWSConnection.id)
-        .where(Scan.org_id == org_id, Scan.not_deleted())
+        .where(Scan.org_id == membership.org_id, Scan.not_deleted())
         .order_by(Scan.started_at.desc())
     )
     return [

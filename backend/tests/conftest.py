@@ -18,6 +18,7 @@ Design notes
 import asyncio
 import os
 import secrets
+import uuid
 
 import pytest
 import uuid6
@@ -137,17 +138,16 @@ async def db(setup_database) -> AsyncSession:
 
 
 @pytest.fixture
-async def connection(db: AsyncSession) -> AWSConnection:
-    """A persisted AWSConnection for tests that construct Scan rows directly.
+async def connection(authenticated_client, db: AsyncSession) -> AWSConnection:
+    """A persisted AWSConnection in the founder's org.
 
-    Uses a dedicated org so it doesn't conflict with 'default' org tests.
-    Flushed (not committed) — lives for the duration of the test's db session.
+    Multi-tenancy note: previously this fixture made its own org; now it
+    uses the org that `authenticated_client` set up so the founder can
+    actually access the connection through the API (which scopes by
+    org_id from membership).
     """
-    org = Organization(name=f"conn-fixture-org-{uuid6.uuid7()}")
-    db.add(org)
-    await db.flush()
     conn = AWSConnection(
-        org_id=org.id,
+        org_id=authenticated_client.test_org.id,
         role_arn="arn:aws:iam::123456789012:role/DPDPScoutScanner",
         external_id=secrets.token_urlsafe(32),
         region="ap-south-1",
@@ -159,10 +159,14 @@ async def connection(db: AsyncSession) -> AWSConnection:
 
 @pytest.fixture
 async def client(setup_database):
-    """
-    httpx AsyncClient pointed at the FastAPI app with DB wired to the test engine.
-    Does NOT trigger the ASGI lifespan — populates app.state manually instead.
-    Wipes all rows after each test.
+    """httpx AsyncClient pointed at the FastAPI app with DB wired to the
+    test engine. Does NOT trigger the ASGI lifespan; sets only what the
+    lifespan would set (aws_account_id). Wipes all rows after each test.
+
+    Multi-tenancy note: `default_org_id` is no longer stashed on
+    app.state — routes resolve org from the authenticated user's
+    membership. Use the `authenticated_client` fixture (which creates a
+    User + Org + Membership) for any test that hits a protected route.
     """
     from httpx import ASGITransport, AsyncClient
 
@@ -176,18 +180,6 @@ async def client(setup_database):
     # Patch module-level session factory (used by background tasks)
     original_factory = db_module.async_session_factory
     db_module.async_session_factory = Session
-
-    # Replicate what the ASGI lifespan does: ensure the default org row exists
-    async with Session() as s:
-        result = await s.execute(
-            select(Organization).where(Organization.name == "default")
-        )
-        org = result.scalar_one_or_none()
-        if not org:
-            org = Organization(name="default")
-            s.add(org)
-            await s.commit()
-        app.state.default_org_id = org.id
 
     # Provide a test account ID so the CFN template endpoint works without a real env var
     app.state.aws_account_id = os.environ.get("DPDP_SCOUT_AWS_ACCOUNT_ID", "123456789012")
@@ -211,39 +203,108 @@ async def client(setup_database):
 
 
 # ---------------------------------------------------------------------------
-# Authenticated client — for tests that hit protected routes (post-Prompt-2b).
-# Registers a fresh user and logs in so the AsyncClient carries the auth
-# cookie automatically. Use this in tests that previously used `client` for
-# /api/connections, /api/scans, /api/users/me etc.
+# User + Org + Membership fixtures for the multi-tenant test stack.
+#
+# `authenticated_client` is the workhorse — most existing tests just need
+# "an authenticated request". It creates a founder User + a fresh Org +
+# an admin Membership, logs in, and sets X-Org-Id on the client headers.
+#
+# For tests that need to vary the role (RBAC), use `make_user` / `make_org`
+# / `make_membership` helpers which let the test compose the exact
+# user/org/role triplet it needs.
 # ---------------------------------------------------------------------------
-# email-validator rejects .test, .invalid, .local TLDs (reserved per RFC 6761).
-# Use the standard example.com domain that's reserved for documentation.
-TEST_USER_EMAIL = "test@example.com"
-TEST_USER_PASSWORD = "test-password-12345"
+# email-validator rejects .test, .invalid, .local TLDs (RFC 6761).
+TEST_USER_EMAIL = "founder@example.com"
+TEST_USER_PASSWORD = "founder-password-12345"
+TEST_ORG_NAME = "Founder Org"
+
+
+async def _create_user_and_membership(
+    db_session_factory,
+    *,
+    email: str,
+    password: str,
+    org_name: str,
+    role: str = "admin",
+    name: str | None = None,
+) -> tuple:
+    """Insert User + Organization + Membership directly via the DB.
+    Returns (user, org, membership). Bypasses the (disabled) registration
+    endpoint and the auth router."""
+    from fastapi_users.password import PasswordHelper
+
+    from app.models import Membership, Organization, User
+    helper = PasswordHelper()
+    async with db_session_factory() as s:
+        user = User(
+            id=uuid.uuid4(),
+            email=email.lower(),
+            hashed_password=helper.hash(password),
+            is_active=True,
+            is_superuser=False,
+            is_verified=True,
+            name=name,
+        )
+        org = Organization(name=org_name)
+        s.add(user)
+        s.add(org)
+        await s.flush()
+        membership = Membership(
+            user_id=user.id,
+            org_id=org.id,
+            role=role,
+        )
+        s.add(membership)
+        await s.commit()
+        await s.refresh(user)
+        await s.refresh(org)
+        await s.refresh(membership)
+        # Detach from session so callers can read attributes without triggering IO
+        s.expunge(user)
+        s.expunge(org)
+        s.expunge(membership)
+        return user, org, membership
 
 
 @pytest.fixture
 async def authenticated_client(client):
-    """`client` already wires DB + default org. Layer auth on top: register
-    the test user (if not already present) and log in. Cookie sticks on
-    the AsyncClient for the rest of the test."""
-    # Register — 201 on first call, 400 on subsequent (idempotent here
-    # because each test wipes DB; if a prior test left rows, the post-test
-    # _truncate_all clears users too).
-    reg = await client.post(
-        "/api/auth/register",
-        json={
-            "email": TEST_USER_EMAIL,
-            "password": TEST_USER_PASSWORD,
-            "name": "Test User",
-        },
-    )
-    assert reg.status_code in (201, 400), f"register: {reg.status_code} {reg.text}"
+    """Founder user + fresh org + admin membership; logged in; X-Org-Id set.
 
-    # Log in (form-encoded, per OAuth2-password convention used by fastapi-users)
+    Use this for any test that hits a protected route. The user's role is
+    'admin' so role-gated routes work. RBAC-specific tests should use the
+    `make_user_with_role` helper (see test_rbac.py) instead.
+    """
+    engine = _make_engine()
+    Session = _make_session(engine)
+    user, org, _ = await _create_user_and_membership(
+        Session,
+        email=TEST_USER_EMAIL,
+        password=TEST_USER_PASSWORD,
+        org_name=TEST_ORG_NAME,
+        role="admin",
+        name="Test Founder",
+    )
+
     login = await client.post(
         "/api/auth/login",
         data={"username": TEST_USER_EMAIL, "password": TEST_USER_PASSWORD},
     )
     assert login.status_code == 204, f"login: {login.status_code} {login.text}"
+
+    # Pin the active org via X-Org-Id so the founder's org is unambiguous
+    # even when other tests add more memberships in the same DB.
+    client.headers["X-Org-Id"] = str(org.id)
+    # Stash for tests that want to introspect.
+    client.test_user = user  # type: ignore[attr-defined]
+    client.test_org = org  # type: ignore[attr-defined]
     yield client
+    # Dispose the engine we opened, otherwise asyncpg leaves background
+    # tasks pending and pytest-asyncio's event loop teardown hangs.
+    await engine.dispose()
+
+
+@pytest.fixture
+def db_session_factory():
+    """Returns the per-test async_sessionmaker so a test can build extra
+    users/orgs/memberships directly."""
+    return _make_session(_make_engine())

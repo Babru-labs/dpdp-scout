@@ -10,12 +10,15 @@ vi.mock("next/navigation", () => ({
 }));
 
 // ScansPage is now wrapped in <RequireAuth>; mock useAuth as authenticated
-// so the page renders its content.
+// (with the multi-tenancy-aware shape introduced in Prompt 3).
 vi.mock("@/components/auth/AuthProvider", () => ({
   useAuth: () => ({
     user: { id: "u1", email: "test@example.com", name: "Test User", is_active: true, is_superuser: false, is_verified: true },
+    memberships: [{ org_id: "o1", org_name: "Test Org", role: "admin" }],
+    activeOrgId: "o1",
     isLoading: false,
     isAuthenticated: true,
+    setActiveOrg: vi.fn(),
     refetch: vi.fn(),
     logout: vi.fn(),
   }),

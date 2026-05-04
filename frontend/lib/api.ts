@@ -1,10 +1,29 @@
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
+// Active org id, kept in a module-level singleton so the request() helper
+// can inject the X-Org-Id header without threading it through every call.
+// AuthProvider is the source of truth — it persists the value to
+// localStorage and calls setActiveOrgId() on hydrate + on switch.
+let _activeOrgId: string | null = null;
+
+export function setActiveOrgId(orgId: string | null): void {
+  _activeOrgId = orgId;
+}
+
+export function getActiveOrgId(): string | null {
+  return _activeOrgId;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...((init?.headers as Record<string, string>) ?? {}),
+  };
+  if (_activeOrgId) headers["X-Org-Id"] = _activeOrgId;
   const res = await fetch(`${API_BASE}${path}`, {
-    headers: { "Content-Type": "application/json", ...init?.headers },
-    credentials: "include",  // send the auth cookie cross-origin
     ...init,
+    headers,
+    credentials: "include",  // send the auth cookie cross-origin
   });
   if (!res.ok) {
     const body = await res.text();
@@ -171,6 +190,12 @@ export type User = {
   is_verified: boolean;
 };
 
+export type Membership = {
+  org_id: string;
+  org_name: string;
+  role: "admin" | "member" | "viewer";
+};
+
 // ---------------------------------------------------------------------------
 // API functions
 // ---------------------------------------------------------------------------
@@ -210,6 +235,8 @@ export const api = {
         method: "PATCH",
         body: JSON.stringify(body),
       }),
+
+    memberships: () => request<Membership[]>("/api/users/me/memberships"),
   },
 
   connections: {
