@@ -9,8 +9,9 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models.base import Base, TimestampMixin, SoftDeleteMixin
 
 if TYPE_CHECKING:
-    from app.models.scan import Scan
     from app.models.aws_connection import AWSConnection
+    from app.models.membership import Membership
+    from app.models.scan import Scan
 
 
 class Organization(TimestampMixin, SoftDeleteMixin, Base):
@@ -25,5 +26,8 @@ class Organization(TimestampMixin, SoftDeleteMixin, Base):
         back_populates="organization", cascade="all, delete-orphan"
     )
     connections: Mapped[list["AWSConnection"]] = relationship(
+        back_populates="organization", cascade="all, delete-orphan"
+    )
+    memberships: Mapped[list["Membership"]] = relationship(
         back_populates="organization", cascade="all, delete-orphan"
     )

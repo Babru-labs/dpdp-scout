@@ -1,9 +1,29 @@
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
+// Active org id, kept in a module-level singleton so the request() helper
+// can inject the X-Org-Id header without threading it through every call.
+// AuthProvider is the source of truth — it persists the value to
+// localStorage and calls setActiveOrgId() on hydrate + on switch.
+let _activeOrgId: string | null = null;
+
+export function setActiveOrgId(orgId: string | null): void {
+  _activeOrgId = orgId;
+}
+
+export function getActiveOrgId(): string | null {
+  return _activeOrgId;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...((init?.headers as Record<string, string>) ?? {}),
+  };
+  if (_activeOrgId) headers["X-Org-Id"] = _activeOrgId;
   const res = await fetch(`${API_BASE}${path}`, {
-    headers: { "Content-Type": "application/json", ...init?.headers },
     ...init,
+    headers,
+    credentials: "include",  // send the auth cookie cross-origin
   });
   if (!res.ok) {
     const body = await res.text();
@@ -11,6 +31,21 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
+}
+
+// fastapi-users' login endpoint is form-encoded (OAuth2-password convention).
+// Request helper above is JSON-only, so login uses fetch() directly.
+async function formRequest(path: string, body: Record<string, string>): Promise<void> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    credentials: "include",
+    body: new URLSearchParams(body).toString(),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`${res.status} ${res.statusText}: ${text}`);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -143,11 +178,66 @@ export type ScanComplete = {
 export type ScanDetail = ScanRunning | ScanFailed | ScanComplete;
 
 // ---------------------------------------------------------------------------
+// Auth types
+// ---------------------------------------------------------------------------
+
+export type User = {
+  id: string;
+  email: string;
+  name: string | null;
+  is_active: boolean;
+  is_superuser: boolean;
+  is_verified: boolean;
+};
+
+export type Membership = {
+  org_id: string;
+  org_name: string;
+  role: "admin" | "member" | "viewer";
+};
+
+// ---------------------------------------------------------------------------
 // API functions
 // ---------------------------------------------------------------------------
 
 export const api = {
   health: () => request<{ status: string; time: string }>("/api/health"),
+
+  auth: {
+    register: (body: { email: string; password: string; name?: string }) =>
+      request<User>("/api/auth/register", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+
+    // OAuth2-password (form-encoded). Sets the auth cookie on success.
+    login: (email: string, password: string) =>
+      formRequest("/api/auth/login", { username: email, password }),
+
+    logout: () => request<void>("/api/auth/logout", { method: "POST" }),
+
+    forgotPassword: (email: string) =>
+      request<void>("/api/auth/forgot-password", {
+        method: "POST",
+        body: JSON.stringify({ email }),
+      }),
+
+    resetPassword: (token: string, password: string) =>
+      request<void>("/api/auth/reset-password", {
+        method: "POST",
+        body: JSON.stringify({ token, password }),
+      }),
+
+    me: () => request<User>("/api/users/me"),
+
+    updateMe: (body: { name?: string; password?: string }) =>
+      request<User>("/api/users/me", {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      }),
+
+    memberships: () => request<Membership[]>("/api/users/me/memberships"),
+  },
 
   connections: {
     create: (body: { name?: string; region?: string }) =>

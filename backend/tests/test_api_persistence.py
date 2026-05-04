@@ -23,9 +23,9 @@ from app.models import AWSConnection, Organization, Scan, ScannedDataStore, Find
 _VALID_ROLE_ARN = "arn:aws:iam::123456789012:role/DPDPScoutScanner"
 
 
-async def _create_connection_via_api(client) -> str:
+async def _create_connection_via_api(authenticated_client) -> str:
     """POST /api/connections and return the connection_id string."""
-    resp = await client.post(
+    resp = await authenticated_client.post(
         "/api/connections",
         json={"name": "Test Connection", "region": "ap-south-1"},
     )
@@ -53,10 +53,10 @@ async def _create_connection_in_engine(engine, org_id) -> uuid.UUID:
 # POST /api/scans
 # ---------------------------------------------------------------------------
 class TestStartScan:
-    async def test_post_creates_db_record(self, client, test_engine):
+    async def test_post_creates_db_record(self, authenticated_client, test_engine):
         """POST /api/scans must create a Scan row with status=running before returning."""
-        connection_id = await _create_connection_via_api(client)
-        response = await client.post("/api/scans", json={"connection_id": connection_id})
+        connection_id = await _create_connection_via_api(authenticated_client)
+        response = await authenticated_client.post("/api/scans", json={"connection_id": connection_id})
         assert response.status_code == 200
         data = response.json()
         assert data["status"] == "running"
@@ -70,16 +70,16 @@ class TestStartScan:
             assert scan.started_at is not None
             assert scan.connection_id == uuid.UUID(connection_id)
 
-    async def test_scan_id_is_valid_uuid(self, client):
-        connection_id = await _create_connection_via_api(client)
-        response = await client.post("/api/scans", json={"connection_id": connection_id})
+    async def test_scan_id_is_valid_uuid(self, authenticated_client):
+        connection_id = await _create_connection_via_api(authenticated_client)
+        response = await authenticated_client.post("/api/scans", json={"connection_id": connection_id})
         assert response.status_code == 200
         scan_id = response.json()["scan_id"]
         parsed = uuid.UUID(scan_id)
         assert parsed.version in (4, 7)
 
-    async def test_unknown_connection_returns_404(self, client):
-        response = await client.post(
+    async def test_unknown_connection_returns_404(self, authenticated_client):
+        response = await authenticated_client.post(
             "/api/scans", json={"connection_id": str(uuid6.uuid7())}
         )
         assert response.status_code == 404
@@ -89,17 +89,17 @@ class TestStartScan:
 # GET /api/scans/{id}
 # ---------------------------------------------------------------------------
 class TestGetScan:
-    async def test_unknown_scan_returns_404(self, client):
-        response = await client.get(f"/api/scans/{uuid6.uuid7()}")
+    async def test_unknown_scan_returns_404(self, authenticated_client):
+        response = await authenticated_client.get(f"/api/scans/{uuid6.uuid7()}")
         assert response.status_code == 404
 
-    async def test_invalid_id_returns_400(self, client):
-        response = await client.get("/api/scans/not-a-uuid")
+    async def test_invalid_id_returns_400(self, authenticated_client):
+        response = await authenticated_client.get("/api/scans/not-a-uuid")
         assert response.status_code == 400
 
-    async def test_running_scan_returns_status(self, client, test_engine):
-        connection_id = await _create_connection_via_api(client)
-        response = await client.post("/api/scans", json={"connection_id": connection_id})
+    async def test_running_scan_returns_status(self, authenticated_client, test_engine):
+        connection_id = await _create_connection_via_api(authenticated_client)
+        response = await authenticated_client.post("/api/scans", json={"connection_id": connection_id})
         scan_id = response.json()["scan_id"]
 
         Session = async_sessionmaker(test_engine, expire_on_commit=False)
@@ -109,18 +109,18 @@ class TestGetScan:
                 scan.status = "running"
                 await s.commit()
 
-        get_response = await client.get(f"/api/scans/{scan_id}")
+        get_response = await authenticated_client.get(f"/api/scans/{scan_id}")
         assert get_response.status_code == 200
         assert get_response.json()["status"] == "running"
 
-    async def test_complete_scan_returns_full_report(self, client, test_engine):
+    async def test_complete_scan_returns_full_report(self, authenticated_client, test_engine):
         """Write a complete scan directly into DB, verify GET returns the full report."""
         # Create connection via API so it lives in the test DB's default org
-        connection_id = uuid.UUID(await _create_connection_via_api(client))
+        connection_id = uuid.UUID(await _create_connection_via_api(authenticated_client))
 
         Session = async_sessionmaker(test_engine, expire_on_commit=False)
         async with Session() as s:
-            org = await s.scalar(select(Organization).where(Organization.name == "default"))
+            org = authenticated_client.test_org
             assert org is not None
 
             now = datetime.utcnow()
@@ -176,7 +176,7 @@ class TestGetScan:
             await s.commit()
             scan_id = scan.id
 
-        response = await client.get(f"/api/scans/{scan_id}")
+        response = await authenticated_client.get(f"/api/scans/{scan_id}")
         assert response.status_code == 200
         body = response.json()
         assert body["status"] == "complete"
@@ -192,18 +192,18 @@ class TestGetScan:
 # GET /api/scans
 # ---------------------------------------------------------------------------
 class TestListScans:
-    async def test_empty_list(self, client):
-        response = await client.get("/api/scans")
+    async def test_empty_list(self, authenticated_client):
+        response = await authenticated_client.get("/api/scans")
         assert response.status_code == 200
         assert response.json() == []
 
-    async def test_list_includes_enriched_fields(self, client, test_engine):
+    async def test_list_includes_enriched_fields(self, authenticated_client, test_engine):
         """GET /api/scans must return findings_count, gaps_count, duration_seconds, connection_name."""
-        connection_id = uuid.UUID(await _create_connection_via_api(client))
+        connection_id = uuid.UUID(await _create_connection_via_api(authenticated_client))
 
         Session = async_sessionmaker(test_engine, expire_on_commit=False)
         async with Session() as s:
-            org = await s.scalar(select(Organization).where(Organization.name == "default"))
+            org = authenticated_client.test_org
             now = datetime.utcnow()
             scan = Scan(
                 org_id=org.id,
@@ -256,7 +256,7 @@ class TestListScans:
             ))
             await s.commit()
 
-        resp = await client.get("/api/scans")
+        resp = await authenticated_client.get("/api/scans")
         assert resp.status_code == 200
         items = resp.json()
         assert len(items) == 1
@@ -268,12 +268,12 @@ class TestListScans:
         assert item["compliance_score"] == 77
         assert item["compliance_grade"] == "B"
 
-    async def test_lists_only_non_deleted(self, client, test_engine):
-        connection_id = uuid.UUID(await _create_connection_via_api(client))
+    async def test_lists_only_non_deleted(self, authenticated_client, test_engine):
+        connection_id = uuid.UUID(await _create_connection_via_api(authenticated_client))
 
         Session = async_sessionmaker(test_engine, expire_on_commit=False)
         async with Session() as s:
-            org = await s.scalar(select(Organization).where(Organization.name == "default"))
+            org = authenticated_client.test_org
             now = datetime.utcnow()
             scan_visible = Scan(
                 org_id=org.id,
@@ -294,7 +294,7 @@ class TestListScans:
             await s.commit()
             visible_id = str(scan_visible.id)
 
-        response = await client.get("/api/scans")
+        response = await authenticated_client.get("/api/scans")
         ids = [s["scan_id"] for s in response.json()]
         assert visible_id in ids
         assert str(scan_deleted.id) not in ids

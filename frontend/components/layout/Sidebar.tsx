@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { Activity, Link2, Shield } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { Activity, Link2, LogOut, Shield, User as UserIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/components/auth/AuthProvider";
 
 const NAV = [
   { href: "/scans", label: "Scans", icon: Activity },
@@ -12,6 +13,13 @@ const NAV = [
 
 export function Sidebar() {
   const pathname = usePathname();
+  const router = useRouter();
+  const { user, memberships, activeOrgId, setActiveOrg, logout } = useAuth();
+
+  async function handleLogout() {
+    await logout();
+    router.replace("/login");
+  }
 
   return (
     <aside className="flex h-full w-[220px] shrink-0 flex-col border-r border-sidebar-border bg-sidebar">
@@ -45,6 +53,50 @@ export function Sidebar() {
           );
         })}
       </nav>
+
+      {/* User + workspace block */}
+      {user && (
+        <div className="border-t border-sidebar-border px-3 py-3 space-y-1">
+          {/* Workspace switcher: dropdown when >1 membership, plain text when 1, helper when 0 */}
+          {memberships.length === 0 ? (
+            <p className="px-3 py-2 text-[11px] leading-snug text-muted-foreground">
+              You haven't been added to any workspace yet. Contact your administrator.
+            </p>
+          ) : memberships.length === 1 ? (
+            <div className="px-3 py-2 text-xs">
+              <p className="truncate font-semibold text-foreground">{memberships[0].org_name}</p>
+              <p className="text-[11px] text-muted-foreground">{memberships[0].role}</p>
+            </div>
+          ) : (
+            <select
+              value={activeOrgId ?? ""}
+              onChange={(e) => setActiveOrg(e.target.value)}
+              className="w-full rounded border border-border bg-background px-2 py-1.5 text-xs text-foreground"
+              aria-label="Active workspace"
+            >
+              {memberships.map((m) => (
+                <option key={m.org_id} value={m.org_id}>
+                  {m.org_name} ({m.role})
+                </option>
+              ))}
+            </select>
+          )}
+          <Link
+            href="/account"
+            className="flex items-center gap-3 rounded px-3 py-2 text-xs text-sidebar-foreground hover:bg-accent hover:text-accent-foreground"
+          >
+            <UserIcon className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{user.name || user.email}</span>
+          </Link>
+          <button
+            onClick={handleLogout}
+            className="mt-1 flex w-full items-center gap-3 rounded px-3 py-2 text-xs text-sidebar-foreground hover:bg-accent hover:text-accent-foreground"
+          >
+            <LogOut className="h-3.5 w-3.5 shrink-0" />
+            Sign out
+          </button>
+        </div>
+      )}
     </aside>
   );
 }

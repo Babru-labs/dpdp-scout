@@ -58,28 +58,28 @@ async def _insert_complete_scan(db, connection, with_gap=True):
 # Tests
 # ---------------------------------------------------------------------------
 class TestScanPDFExport:
-    async def test_pdf_response_is_pdf_bytes(self, client, db, connection):
+    async def test_pdf_response_is_pdf_bytes(self, authenticated_client, db, connection):
         scan_id = await _insert_complete_scan(db, connection)
-        response = await client.get(f"/api/scans/{scan_id}/pdf")
+        response = await authenticated_client.get(f"/api/scans/{scan_id}/pdf")
         assert response.status_code == 200
         assert response.headers["content-type"] == "application/pdf"
         assert response.content[:4] == b"%PDF"
 
-    async def test_pdf_body_is_non_empty(self, client, db, connection):
+    async def test_pdf_body_is_non_empty(self, authenticated_client, db, connection):
         scan_id = await _insert_complete_scan(db, connection)
-        response = await client.get(f"/api/scans/{scan_id}/pdf")
+        response = await authenticated_client.get(f"/api/scans/{scan_id}/pdf")
         assert len(response.content) > 1024  # at least 1 KB
 
-    async def test_pdf_content_disposition_filename(self, client, db, connection):
+    async def test_pdf_content_disposition_filename(self, authenticated_client, db, connection):
         scan_id = await _insert_complete_scan(db, connection)
-        response = await client.get(f"/api/scans/{scan_id}/pdf")
+        response = await authenticated_client.get(f"/api/scans/{scan_id}/pdf")
         disposition = response.headers["content-disposition"]
         short_id = str(scan_id)[:8]
         assert "attachment" in disposition
         assert f"dpdp-scan-{short_id}" in disposition
         assert ".pdf" in disposition
 
-    async def test_pdf_running_scan_returns_400(self, client, db, connection):
+    async def test_pdf_running_scan_returns_400(self, authenticated_client, db, connection):
         from app.api.main import app as fastapi_app
 
         scan_id = uuid6.uuid7()
@@ -94,11 +94,11 @@ class TestScanPDFExport:
         db.add(scan)
         await db.commit()
 
-        response = await client.get(f"/api/scans/{scan_id}/pdf")
+        response = await authenticated_client.get(f"/api/scans/{scan_id}/pdf")
         assert response.status_code == 400
         assert "running" in response.json()["detail"]
 
-    async def test_pdf_failed_scan_returns_400(self, client, db, connection):
+    async def test_pdf_failed_scan_returns_400(self, authenticated_client, db, connection):
         scan_id = uuid6.uuid7()
         scan = Scan(
             id=scan_id,
@@ -111,21 +111,21 @@ class TestScanPDFExport:
         db.add(scan)
         await db.commit()
 
-        response = await client.get(f"/api/scans/{scan_id}/pdf")
+        response = await authenticated_client.get(f"/api/scans/{scan_id}/pdf")
         assert response.status_code == 400
         assert "failed" in response.json()["detail"]
 
-    async def test_pdf_unknown_scan_returns_404(self, client):
-        response = await client.get(f"/api/scans/{uuid6.uuid7()}/pdf")
+    async def test_pdf_unknown_scan_returns_404(self, authenticated_client):
+        response = await authenticated_client.get(f"/api/scans/{uuid6.uuid7()}/pdf")
         assert response.status_code == 404
 
-    async def test_pdf_invalid_id_returns_400(self, client):
-        response = await client.get("/api/scans/not-a-uuid/pdf")
+    async def test_pdf_invalid_id_returns_400(self, authenticated_client):
+        response = await authenticated_client.get("/api/scans/not-a-uuid/pdf")
         assert response.status_code == 400
 
-    async def test_pdf_works_without_gaps(self, client, db, connection):
+    async def test_pdf_works_without_gaps(self, authenticated_client, db, connection):
         """PDF must render even when a scan has no compliance gaps."""
         scan_id = await _insert_complete_scan(db, connection, with_gap=False)
-        response = await client.get(f"/api/scans/{scan_id}/pdf")
+        response = await authenticated_client.get(f"/api/scans/{scan_id}/pdf")
         assert response.status_code == 200
         assert response.content[:4] == b"%PDF"

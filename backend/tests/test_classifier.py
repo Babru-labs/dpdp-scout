@@ -123,6 +123,8 @@ class TestSettingsValidation:
     def test_loads_when_set(self, monkeypatch, tmp_path):
         from app.config import Settings
 
+        # Both required-without-default Field(...) entries need to be set.
         monkeypatch.setenv("DPDP_SCOUT_AWS_ACCOUNT_ID", "522294739874")
+        monkeypatch.setenv("JWT_SECRET", "test-secret")
         s = Settings(_env_file=str(tmp_path / "no_such_env"))
         assert s.dpdp_scout_aws_account_id == "522294739874"
