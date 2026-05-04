@@ -51,7 +51,12 @@ class TestCreateConnection:
         assert "stackName=dpdp-scout-connection" in url
 
     async def test_launch_stack_url_null_without_s3_env(self, client, monkeypatch):
-        monkeypatch.delenv("DPDP_SCOUT_CFN_TEMPLATE_S3_URL", raising=False)
+        # Settings reads env once at boot, so monkeypatching the env after
+        # boot has no effect. Patch the settings attribute directly — this
+        # mirrors how production behavior would change (operator-set env at
+        # restart) without requiring a process restart in the test.
+        from app.config import settings
+        monkeypatch.setattr(settings, "dpdp_scout_cfn_template_s3_url", None)
         response = await client.post("/api/connections", json={})
         assert response.json()["launch_stack_url"] is None
 

@@ -12,10 +12,10 @@ botocore==1.35.0
 # Database
 sqlalchemy==2.0.36
 alembic==1.13.3
-psycopg2-binary==2.9.10
 asyncpg==0.30.0
 uuid6==2024.1.12
 greenlet==3.4.0
+# psycopg2-binary removed — fully on asyncpg; no sync driver imports remain.
 
 # PII Detection — the open-source core
 presidio-analyzer==2.2.355

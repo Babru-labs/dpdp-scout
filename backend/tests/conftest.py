@@ -66,10 +66,9 @@ def pii_classifier():
     from app.classifiers.classifier import PIIClassifier
     return PIIClassifier(confidence_threshold=0.5)
 
-TEST_DATABASE_URL = os.environ.get(
-    "TEST_DATABASE_URL",
-    "postgresql+asyncpg://postgres:postgres@localhost:5432/dpdp_scout_test",
-)
+from app.config import settings  # noqa: E402
+
+TEST_DATABASE_URL = settings.test_database_url
 
 
 def _make_engine():
@@ -167,8 +166,9 @@ async def client(setup_database):
     """
     from httpx import ASGITransport, AsyncClient
 
-    from app.api.main import app, get_db
+    from app.api.main import app
     from app.db import session as db_module
+    from app.db.session import get_db
 
     engine = _make_engine()
     Session = _make_session(engine)
