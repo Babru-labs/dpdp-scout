@@ -126,15 +126,37 @@ async def test_engine(setup_database):
     await engine.dispose()
 
 
+@pytest.fixture(autouse=True)
+async def _truncate_after_each(setup_database):
+    """Wipe all rows after every test. Autouse + only depends on
+    setup_database, so it's set up FIRST and torn down LAST — well after
+    every other fixture has closed its sessions/engines. Centralizing the
+    truncate here avoids the deadlock that arises when both `db` and
+    `client` fixtures call `_truncate_all` in their own teardown and one
+    is still holding row locks.
+    """
+    yield
+    await _truncate_all()
+
+
 @pytest.fixture
 async def db(setup_database) -> AsyncSession:
-    """Function-scoped session. Wipes all rows after each test."""
+    """Function-scoped session.
+
+    Explicit rollback before close: tests that only `flush()` (without
+    commit) leave the session in an open transaction holding SHARE locks
+    on FK parents. The autouse `_truncate_after_each` runs after this
+    fixture's teardown, by which point we've rolled back and disposed.
+    """
     engine = _make_engine()
     Session = _make_session(engine)
-    async with Session() as session:
+    session = Session()
+    try:
         yield session
-    await engine.dispose()
-    await _truncate_all()
+    finally:
+        await session.rollback()
+        await session.close()
+        await engine.dispose()
 
 
 @pytest.fixture
@@ -161,7 +183,8 @@ async def connection(authenticated_client, db: AsyncSession) -> AWSConnection:
 async def client(setup_database):
     """httpx AsyncClient pointed at the FastAPI app with DB wired to the
     test engine. Does NOT trigger the ASGI lifespan; sets only what the
-    lifespan would set (aws_account_id). Wipes all rows after each test.
+    lifespan would set (aws_account_id). Row cleanup is centralized in
+    `_truncate_after_each`.
 
     Multi-tenancy note: `default_org_id` is no longer stashed on
     app.state — routes resolve org from the authenticated user's
@@ -199,7 +222,9 @@ async def client(setup_database):
     app.dependency_overrides.clear()
     db_module.async_session_factory = original_factory
     await engine.dispose()
-    await _truncate_all()
+    # _truncate_all happens centrally via `_truncate_after_each` so it
+    # only runs once and only after every fixture has released its
+    # session/connection.
 
 
 # ---------------------------------------------------------------------------
@@ -304,7 +329,10 @@ async def authenticated_client(client):
 
 
 @pytest.fixture
-def db_session_factory():
-    """Returns the per-test async_sessionmaker so a test can build extra
-    users/orgs/memberships directly."""
-    return _make_session(_make_engine())
+async def db_session_factory():
+    """Yields a per-test async_sessionmaker so a test can build extra
+    users/orgs/memberships directly. Async fixture so we can dispose the
+    engine on teardown — leaking it deadlocks pytest-asyncio's event loop."""
+    engine = _make_engine()
+    yield _make_session(engine)
+    await engine.dispose()
