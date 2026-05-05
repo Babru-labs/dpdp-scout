@@ -51,7 +51,10 @@ describe("ScanDetailView", () => {
   });
 
   it("shows running state for in-progress scans", async () => {
-    vi.mocked(api.scans.get).mockResolvedValueOnce({ scan_id: SCAN_ID, status: "running" });
+    vi.mocked(api.scans.get).mockResolvedValueOnce({
+      scan_id: SCAN_ID, status: "running",
+      triggered_by: "manual", triggered_by_user_email: "alice@example.com",
+    });
     render(<ScanDetailView scanId={SCAN_ID} />, { wrapper: createWrapper() });
     const msg = await screen.findByText("Scan in progress");
     expect(msg).toBeInTheDocument();

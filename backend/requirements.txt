@@ -33,6 +33,10 @@ xhtml2pdf==0.2.17
 # Auth (Level 1) — fastapi-users 15.x uses pwdlib (not passlib).
 fastapi-users[sqlalchemy]==15.0.5
 fastapi-users-db-sqlalchemy==7.0.0
+# OAuth backend for fastapi-users (Google in this PR; Microsoft 365 etc.
+# would slot in alongside without bumping this dep). Pin to a known-good
+# minor — the OAuth client classes have shifted shape across releases.
+httpx-oauth==0.16.1
 pwdlib==0.3.0
 bcrypt==5.0.0
 pyjwt==2.12.1

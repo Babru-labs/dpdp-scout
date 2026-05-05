@@ -11,10 +11,15 @@ import { ConnectionTable, ConnectionTableSkeleton } from "./ConnectionTable";
 import { ConnectWizard, type ResumeData } from "./ConnectWizard/index";
 import type { Connection } from "@/lib/api";
 import { api } from "@/lib/api";
+import { useAuth } from "@/components/auth/AuthProvider";
 
 export function ConnectionsView() {
   const router = useRouter();
   const queryClient = useQueryClient();
+  const { currentRole } = useAuth();
+  // Adding/deleting connections is admin-only on the backend (RBAC).
+  // Mirror that on the UI so non-admins don't see buttons that 403.
+  const canManage = currentRole === "admin";
   const [isWizardOpen, setIsWizardOpen] = useState(false);
   const [resumeData, setResumeData] = useState<ResumeData | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -108,14 +113,20 @@ export function ConnectionsView() {
       <EmptyState
         icon={Link2}
         title="No AWS connections yet"
-        description="Connect your first AWS account to start scanning."
+        description={
+          canManage
+            ? "Connect your first AWS account to start scanning."
+            : "Ask an admin to connect an AWS account to this workspace."
+        }
         action={
-          <button
-            onClick={openFreshWizard}
-            className="inline-flex items-center rounded bg-foreground px-3 py-1.5 text-xs font-semibold text-background transition-opacity hover:opacity-80"
-          >
-            Add connection
-          </button>
+          canManage ? (
+            <button
+              onClick={openFreshWizard}
+              className="inline-flex items-center rounded bg-foreground px-3 py-1.5 text-xs font-semibold text-background transition-opacity hover:opacity-80"
+            >
+              Add connection
+            </button>
+          ) : undefined
         }
       />
     );
@@ -140,7 +151,7 @@ export function ConnectionsView() {
 
   return (
     <AppShell>
-      <PageHeader title="Connections" actions={addButton} />
+      <PageHeader title="Connections" actions={canManage ? addButton : null} />
       <main className="flex-1">
         <div className="mx-auto max-w-5xl px-8 py-8">
           {renderContent()}

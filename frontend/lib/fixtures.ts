@@ -3,6 +3,8 @@ import type { Connection, ConnectionDetail, ScanComplete, ScanListItem } from ".
 export const DEMO_SCAN: ScanComplete = {
   scan_id: "019dc3cc-f62f-7b26-82b4-77eb62e28b5e",
   status: "complete",
+  triggered_by: "manual",
+  triggered_by_user_email: "founder@example.com",
   started_at: "2026-04-25T08:42:10.000Z",
   completed_at: "2026-04-25T08:42:18.400Z",
   duration_seconds: 8.4,

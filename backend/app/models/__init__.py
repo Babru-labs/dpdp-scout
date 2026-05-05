@@ -5,9 +5,11 @@ from app.models.base import Base
 from app.models.data_store import ScannedDataStore
 from app.models.finding import Finding
 from app.models.gap import Gap
+from app.models.invite import Invite, InviteStatus
 from app.models.membership import Membership, MembershipRole
 from app.models.notification_channel import ChannelType, NotificationChannel
 from app.models.notification_preference import EventType, NotificationPreference
+from app.models.oauth_account import OAuthAccount
 from app.models.organization import Organization
 from app.models.scan import Scan
 from app.models.scan_schedule import ScanSchedule, ScheduleCadence
@@ -32,4 +34,7 @@ __all__ = [
     "EventType",
     "AuditEvent",
     "AuditCategory",
+    "Invite",
+    "InviteStatus",
+    "OAuthAccount",
 ]

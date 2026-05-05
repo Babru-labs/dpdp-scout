@@ -59,6 +59,64 @@ Sign in: {login_url}
     return html, text
 
 
+def invite_email(
+    inviter_name: str | None,
+    inviter_email: str,
+    org_name: str,
+    invited_email: str,
+    accept_url: str,
+    role: str,
+    expires_at_iso: str,
+) -> tuple[str, str]:
+    """Returns (html, text) for an invitation email.
+
+    The invited_email isn't shown explicitly in the body — recipient
+    obviously knows who they are — but it's worth surfacing to defend
+    against forwarded invites where a different person clicks the
+    link expecting to use it.
+    """
+    inviter = inviter_name or inviter_email
+    role_label = role.capitalize()
+    html = f"""\
+<div style="font-family: sans-serif; max-width: 480px; margin: 0 auto;">
+  <h2>You're invited to {org_name} on DPDP Scout</h2>
+  <p>Hi,</p>
+  <p>
+    <strong>{inviter}</strong> has invited you to join
+    <strong>{org_name}</strong> as a <strong>{role_label}</strong>.
+  </p>
+  <p>
+    <a href="{accept_url}"
+       style="display: inline-block; padding: 10px 20px;
+              background: #0f172a; color: white; text-decoration: none;
+              border-radius: 6px;">Accept invitation</a>
+  </p>
+  <p style="color: #64748b; font-size: 13px;">
+    This invite was sent to <strong>{invited_email}</strong>. If you sign in
+    with a different email the invite will be rejected. The link expires
+    on {expires_at_iso}.
+  </p>
+  <p style="color: #94a3b8; font-size: 12px;">
+    Didn't expect this? You can safely ignore the email — the invite
+    won't activate until accepted.
+  </p>
+</div>
+"""
+    text = f"""You've been invited to {org_name} on DPDP Scout.
+
+{inviter} added you as a {role_label}.
+
+Accept the invitation:
+{accept_url}
+
+This invite was sent to {invited_email}. If you sign in with a
+different email it will be rejected. The link expires on {expires_at_iso}.
+
+If you weren't expecting this, you can ignore the email.
+"""
+    return html, text
+
+
 def password_reset_email(name: str | None, reset_url: str) -> tuple[str, str]:
     """Returns (html, text) for the password reset email."""
     greeting = f"Hi {name}," if name else "Hi,"
