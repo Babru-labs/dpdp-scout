@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Optional, TYPE_CHECKING
 
 import uuid6
-from sqlalchemy import String, DateTime, Integer, ForeignKey, JSON
+from sqlalchemy import String, DateTime, Integer, ForeignKey, JSON, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -40,6 +40,18 @@ class Scan(TimestampMixin, SoftDeleteMixin, Base):
     started_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
+    # Heartbeat: bumped by the Arq worker every scan_heartbeat_interval_seconds
+    # while a scan is running. The janitor uses staleness as proof the worker
+    # crashed. Indexed because the janitor query filters on it. Null until the
+    # first heartbeat lands; the janitor falls back to started_at in that window.
+    heartbeat_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime, nullable=True, index=True
+    )
+    # Single human-readable string for terminal failures (timeout / worker
+    # crash / unhandled exception). The structured `errors` JSON below is the
+    # per-stage orchestrator log; this is what the UI shows directly.
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
     # Populated when status = "complete"
     compliance_score: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     compliance_grade: Mapped[Optional[str]] = mapped_column(String(2), nullable=True)
@@ -60,3 +72,18 @@ class Scan(TimestampMixin, SoftDeleteMixin, Base):
     gaps: Mapped[list["Gap"]] = relationship(
         back_populates="scan", cascade="all, delete-orphan"
     )
+
+    def is_stuck(self, timeout_seconds: int, now: Optional[datetime] = None) -> bool:
+        """True if this scan is 'running' with no recent heartbeat.
+
+        Falls back to `started_at` when `heartbeat_at` is null (the worker
+        hasn't sent its first heartbeat yet — common in the first
+        scan_heartbeat_interval_seconds after enqueue).
+        """
+        if self.status != "running":
+            return False
+        ref = self.heartbeat_at or self.started_at
+        if ref is None:
+            return False  # malformed row; let the janitor leave it alone
+        delta = (now or datetime.utcnow()) - ref
+        return delta.total_seconds() > timeout_seconds

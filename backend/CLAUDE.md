@@ -12,27 +12,36 @@ _See [/CLAUDE.md](/CLAUDE.md) for product context, roadmap, and business decisio
 ## Commands
 
 ```bash
-# Start Postgres (Docker)
-docker compose up -d db
+# Start Postgres + Redis (from project root)
+docker compose up -d
 
 # Apply migrations (first time, or after pulling new migrations)
-alembic upgrade head
+alembic upgrade head    # or: make migrate
 
 # Install dependencies
 pip install -r requirements.txt
 python -m spacy download en_core_web_sm
 
-# Run the API server (dev)
-uvicorn app.api.main:app --reload --port 8000
+# Local dev needs TWO terminals:
+make dev        # terminal 1: uvicorn API on :8000
+make worker     # terminal 2: Arq worker process (executes scans)
+
+# Without the worker, POST /api/scans returns 200 but the scan never
+# executes — it sits at status='running' until the janitor flips it
+# to 'failed' after scan_timeout_seconds (default 10 min).
+
+# Note: uvicorn --reload does NOT re-run the FastAPI lifespan on code
+# changes. If you change lifespan code (e.g., adding a new resource
+# like the Arq pool), kill the uvicorn process and restart with `make dev`.
 
 # Run all tests
-pytest tests/ -v
+make test       # pytest tests/ --timeout=60 -q
 
 # Run a single test file
 pytest tests/test_indian_recognizers.py -v
 
 # Run the demo (no AWS credentials needed)
-python demo_mock_scan.py
+make demo       # python demo_mock_scan.py
 
 # Lint / format
 ruff check .
@@ -93,27 +102,51 @@ Lifespan hook creates a `"default"` organization row on first startup (upsert-st
 ### AWS Connection Flow
 Customers deploy a CloudFormation stack (served by `GET /api/connections/{id}/cloudformation`) that creates a cross-account IAM role with an external_id in the trust policy. Scans AssumeRole into that role; no customer credentials are ever stored.
 
-## Scan Pipeline — Async Architecture Note
+## Scan Pipeline — Worker + Heartbeat Architecture
 
-`ScanOrchestrator.run_scan()` is a **synchronous** method (boto3 + spaCy are blocking). The
-`_run_scan_task` background function wraps it in `asyncio.to_thread()` so the FastAPI event loop
-stays responsive while the scan runs in a thread pool thread. Without this, polling requests
-(`GET /api/scans/{id}`) would queue behind the scan and appear to "hang" for the scan's full
-duration.
+Scans run in a **separate Arq worker process**, not in FastAPI BackgroundTasks. Two terminals
+locally; in production this is two Procfile entries / two ECS services. The flow:
 
-Structured lifecycle log lines emitted at INFO level:
-- `scan.start` — task entry, with connection_id and sample_size
+1. `POST /api/scans` validates the connection, creates the `Scan` row in `running` state,
+   and enqueues `run_scan_job(scan_id, connection_id, sample_size)` in Redis.
+   The HTTP response returns immediately — it's just an enqueue.
+2. The Arq worker (`arq app.tasks.worker.WorkerSettings`) picks up the job and calls
+   `_execute_scan` from `app/tasks/scan.py`. That function starts a heartbeat coroutine and
+   then runs `ScanOrchestrator.run_scan()` (still sync — boto3 + spaCy are blocking) inside
+   `asyncio.to_thread()`.
+3. The **heartbeat task** updates `scans.heartbeat_at` every `scan_heartbeat_interval_seconds`
+   (default 30s) using its own short-lived DB session, so heartbeat writes never block behind
+   the orchestrator's transaction.
+4. The **janitor cron** (`mark_stuck_scans_failed`, runs every minute) finds rows where
+   `status='running'` AND `coalesce(heartbeat_at, started_at) < now - scan_timeout_seconds`
+   and flips them to `failed` with `error_message='Scan timed out — no heartbeat for over Ns…'`.
+   This is the only mechanism that recovers from a SIGKILL'd worker — the BackgroundTasks
+   version had no recovery; scans just sat in `running` forever.
+
+Why a worker instead of BackgroundTasks: a `uvicorn` restart (deploy, OOM, ctrl-C) used to
+silently drop the in-flight coroutine. With Arq, the job stays in Redis until acknowledged;
+worker restart picks it back up. SIGKILL of the worker mid-scan is recovered by the janitor.
+
+Structured lifecycle log lines emitted at INFO level (from `app.tasks.scan`):
+- `scan.start` — worker picked up the job
 - `scan.connection_loaded` — role_arn and region confirmed
 - `scan.orchestrator_start` — about to call run_scan in thread pool
 - `scan.orchestrator_done` — run_scan returned; elapsed time, counts, score
-- `scan.persist_start` — about to write to DB
 - `scan.complete` — total wall-clock elapsed
-- `scan.failed` — on any exception
+- `scan.orchestrator_failed` — orchestrator raised; scan marked failed
+- `scan.unhandled` — outer catch-all; scan marked failed via fresh session
 
-Verified performance (20 PII rows, S3 + DynamoDB, ap-south-1):
+Plus from `app.tasks.janitor`:
+- `janitor.marked_failed scan_id=… last_heartbeat=… started_at=…` — per stuck scan flipped
+
+Verified performance (20 PII rows, S3 + DynamoDB, ap-south-1) under the BackgroundTasks
+implementation:
 - `scan.orchestrator_done elapsed=8.1s` — boto3 discovery + spaCy NER
 - `scan.complete total_elapsed=11.0s` — includes DB persist
 - Frontend wall-clock (POST → status=complete in React Query): **~19s**
+
+The worker adds Redis enqueue/dequeue overhead (~5ms each way) — negligible vs. the scan's
+seconds-to-minutes runtime.
 
 ## Current MVP Constraints
 
@@ -121,7 +154,8 @@ Verified performance (20 PII rows, S3 + DynamoDB, ap-south-1):
 - **No auth**: all endpoints are unauthenticated (single default org).
 - **RDS sampling is metadata-only**: actual table-row sampling is not implemented.
 - **No Parquet/Avro parsing** for S3 objects — only structured text/CSV.
-- **BackgroundTasks, not Celery**: scans run in `asyncio.to_thread()` via FastAPI BackgroundTasks. Production should migrate to Celery/Arq; do not add Redis to dev.
+- **No retry on transient failures**: `WorkerSettings.max_tries = 1`. A flaky AssumeRole kills the scan; the user retries from the UI. Adding `max_tries=2` is one line but masks real errors — defer until we have classified failure types.
+- **Worker must be running**: if the worker is down, POST /api/scans returns 200 (job enqueued in Redis) but nothing executes until the worker comes back. Janitor catches anything stuck longer than `scan_timeout_seconds` (default 10 min).
 
 ## Environment
 
@@ -131,9 +165,13 @@ Copy `.env.example` → `.env`. Required variables:
 |---|---|---|
 | `DATABASE_URL` | Yes | Postgres connection string for the app |
 | `TEST_DATABASE_URL` | Yes (tests) | Separate test DB — wiped between runs |
+| `REDIS_URL` | Yes | Redis URL for the Arq job queue. Defaults to `redis://localhost:6379/0`. The API fails fast at boot if Redis is unreachable (clearer signal than dropping enqueue calls silently). |
 | `DPDP_SCOUT_AWS_ACCOUNT_ID` | **Yes** | Your AWS account ID. Embedded in the CloudFormation trust policy so the scanner role the customer deploys trusts YOUR account. The server refuses to start without this. For local dev use your sandbox account ID. |
 | `AWS_DEFAULT_REGION` | No | Defaults to `ap-south-1` (Mumbai) |
 | `DPDP_SCOUT_CFN_TEMPLATE_S3_URL` | No | S3 URL of the public CFN template — enables the Launch Stack URL in the connection response |
+| `SCAN_TIMEOUT_SECONDS` | No | How long a scan can go without a heartbeat before the janitor flips it to failed. Default 600 (10 min). |
+| `SCAN_HEARTBEAT_INTERVAL_SECONDS` | No | How often the worker bumps `scans.heartbeat_at`. Default 30. Must be much smaller than `SCAN_TIMEOUT_SECONDS`. |
+| `JANITOR_INTERVAL_SECONDS` | No | Doc value matching the cron cadence. The cron itself is minute-grained, set in `app/tasks/worker.py`. |
 | `LOG_LEVEL` | No | Defaults to `INFO` |
 
 AWS credentials for scanning come from the standard boto3 chain (env vars, `~/.aws/credentials`, instance profile) — never stored in the app.

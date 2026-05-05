@@ -136,6 +136,42 @@ class Settings(BaseSettings):
     )
 
     # ------------------------------------------------------------------
+    # Job queue (Arq + Redis)
+    # ------------------------------------------------------------------
+    redis_url: str = Field(
+        default="redis://localhost:6379/0",
+        description=(
+            "Redis URL for the Arq job queue. Use db 0 for jobs; reserve "
+            "db 1 for caching if needed later."
+        ),
+    )
+
+    # ------------------------------------------------------------------
+    # Scan resilience — heartbeat + janitor
+    # ------------------------------------------------------------------
+    scan_timeout_seconds: int = Field(
+        default=600,  # 10 minutes
+        description=(
+            "A scan with no heartbeat update for this long is considered "
+            "stuck and marked failed by the janitor."
+        ),
+    )
+    scan_heartbeat_interval_seconds: int = Field(
+        default=30,
+        description=(
+            "How often a running scan updates its heartbeat. Must be "
+            "much smaller than scan_timeout_seconds."
+        ),
+    )
+    janitor_interval_seconds: int = Field(
+        default=60,
+        description=(
+            "How often the janitor task runs to check for stuck scans. "
+            "Wired into the Arq cron schedule in app/tasks/worker.py."
+        ),
+    )
+
+    # ------------------------------------------------------------------
     # Logging
     # ------------------------------------------------------------------
     log_level: str = Field(default="INFO")

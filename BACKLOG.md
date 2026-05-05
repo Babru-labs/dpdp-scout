@@ -50,3 +50,15 @@ becomes moot. Until then, document the cairo requirement clearly (done in
 **First noted:** macOS dev env setup (2026-04-29)  
 **Severity:** LOW -- one-time setup friction, not a runtime issue  
 **Blocking merge:** No
+
+---
+
+## TECH-DEBT: datetime.utcnow() → datetime.now(timezone.utc)
+
+Python 3.13 deprecation warning. ~30 sites across the codebase.
+One-shot codemod when convenient. No functional impact today;
+becomes a hard error in Python 3.14.
+
+**First noted:** Prompt 4 (job queue + scan resilience), 2026-05-05
+**Severity:** LOW -- DeprecationWarning noise only
+**Blocking merge:** No

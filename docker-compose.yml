@@ -16,5 +16,20 @@ services:
       timeout: 5s
       retries: 10
 
+  # Arq job queue. The Arq worker process is NOT in compose — run it
+  # locally as `make worker` in a second terminal. See backend/CLAUDE.md.
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
 volumes:
   postgres_data:
+  redis_data:
