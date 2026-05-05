@@ -61,6 +61,30 @@ export type ConnectionCreated = {
   launch_stack_url: string | null;
 };
 
+export type ScheduleCadence = "daily" | "weekly" | "monthly";
+
+export type Schedule = {
+  id: string;
+  connection_id: string;
+  cadence: ScheduleCadence;
+  hour_utc: number;
+  day_of_week: number | null;
+  day_of_month: number | null;
+  sample_size: number;
+  paused: boolean;
+  last_run_at: string | null;
+  next_run_at: string;
+  created_at: string;
+  updated_at: string;
+};
+
+// Compact summary returned in the connections list — saves a per-row
+// round-trip when rendering the "🕐 Daily" / "🕐 Paused" indicator.
+export type ScheduleSummary = {
+  cadence: ScheduleCadence;
+  paused: boolean;
+};
+
 export type Connection = {
   connection_id: string;
   name: string | null;
@@ -70,6 +94,7 @@ export type Connection = {
   verified_at: string | null;
   last_scanned_at: string | null;
   launch_stack_url: string | null;
+  schedule_summary: ScheduleSummary | null;
 };
 
 export type ConnectionScanItem = {
@@ -95,6 +120,7 @@ export type ConnectionDetail = {
   created_at: string | null;
   launch_stack_url: string | null;
   scans: ConnectionScanItem[];
+  schedule: Schedule | null;
 };
 
 export type VerifyResult = {
@@ -278,5 +304,57 @@ export const api = {
     get: (id: string) => request<ScanDetail>(`/api/scans/${id}`),
 
     list: () => request<ScanListItem[]>("/api/scans"),
+  },
+
+  schedules: {
+    get: (connectionId: string) =>
+      request<Schedule>(`/api/connections/${connectionId}/schedule`),
+
+    create: (
+      connectionId: string,
+      body: {
+        cadence: ScheduleCadence;
+        hour_utc?: number;
+        day_of_week?: number | null;
+        day_of_month?: number | null;
+        sample_size?: number;
+        paused?: boolean;
+      },
+    ) =>
+      request<Schedule>(`/api/connections/${connectionId}/schedule`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+
+    update: (
+      connectionId: string,
+      body: Partial<{
+        cadence: ScheduleCadence;
+        hour_utc: number;
+        day_of_week: number | null;
+        day_of_month: number | null;
+        sample_size: number;
+        paused: boolean;
+      }>,
+    ) =>
+      request<Schedule>(`/api/connections/${connectionId}/schedule`, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      }),
+
+    delete: (connectionId: string) =>
+      request<void>(`/api/connections/${connectionId}/schedule`, {
+        method: "DELETE",
+      }),
+
+    pause: (connectionId: string) =>
+      request<Schedule>(`/api/connections/${connectionId}/schedule/pause`, {
+        method: "POST",
+      }),
+
+    resume: (connectionId: string) =>
+      request<Schedule>(`/api/connections/${connectionId}/schedule/resume`, {
+        method: "POST",
+      }),
   },
 };

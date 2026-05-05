@@ -37,6 +37,13 @@ class Scan(TimestampMixin, SoftDeleteMixin, Base):
         String(20), nullable=False, default="running"
     )  # "running" | "complete" | "failed"
 
+    # 'manual' (user clicked Run Scan) | 'schedule' (cron fire) |
+    # 'api' (reserved for external triggers — e.g., webhook). Existing
+    # rows backfilled to 'manual' via the column default in migration 0007.
+    triggered_by: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="manual"
+    )
+
     started_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
