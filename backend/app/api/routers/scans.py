@@ -1,8 +1,10 @@
 """
 Scan routes — kick off a scan, poll status, list, export PDF.
 
-The actual scan execution lives in app.api.background.run_scan_task; this
-router only wires HTTP I/O around it.
+POST /api/scans enqueues an Arq job; the actual scan execution runs in
+app.tasks.scan inside the Arq worker process. The previous FastAPI
+BackgroundTasks setup left scans stuck on uvicorn restart; the worker
++ heartbeat + janitor combo (see app/tasks/) survives deploys.
 
 RBAC matrix:
   POST /api/scans                  member+   (running scans is normal work)
@@ -22,13 +24,12 @@ from datetime import datetime
 from typing import Annotated
 
 import uuid6
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.api.background import run_scan_task
 from app.api.dependencies import (
     current_membership,
     parse_uuid,
@@ -130,14 +131,15 @@ async def _get_scan_for_org(
 # ---------------------------------------------------------------------------
 @router.post("", response_model=ScanResponse)
 async def start_scan(
-    request: ScanCreateRequest,
-    background_tasks: BackgroundTasks,
+    payload: ScanCreateRequest,
+    request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
     membership: Annotated[Membership, Depends(require_role(MembershipRole.MEMBER))],
 ):
-    """Kick off a scan using a registered connection. Returns immediately;
-    poll GET /api/scans/{scan_id} for results."""
-    connection_uid = parse_uuid(request.connection_id)
+    """Kick off a scan using a registered connection. Creates the Scan row
+    in 'running' state, enqueues an Arq job, returns immediately.
+    Poll GET /api/scans/{scan_id} for status."""
+    connection_uid = parse_uuid(payload.connection_id)
 
     # Verify the connection exists AND belongs to the current org. Same
     # 404-on-cross-org-probe pattern as connections.py.
@@ -162,11 +164,16 @@ async def start_scan(
     db.add(scan)
     await db.commit()
 
-    background_tasks.add_task(
-        run_scan_task,
+    # Enqueue the scan in Arq. _job_id is an idempotency key — if the
+    # same scan_id were enqueued twice (network retry, etc.), arq drops
+    # the duplicate. The worker (app.tasks.worker) processes it.
+    arq_pool = request.app.state.arq_pool
+    await arq_pool.enqueue_job(
+        "run_scan_job",
         scan_id,
         connection_uid,
-        request.sample_size,
+        payload.sample_size,
+        _job_id=f"scan:{scan_id}",
     )
 
     return ScanResponse(
@@ -188,7 +195,12 @@ async def get_scan(
     if scan.status == "running":
         return {"scan_id": scan_id, "status": "running"}
     if scan.status == "failed":
-        return {"scan_id": scan_id, "status": "failed", "errors": scan.errors}
+        return {
+            "scan_id": scan_id,
+            "status": "failed",
+            "error_message": scan.error_message,
+            "errors": scan.errors,
+        }
     return _serialize_scan(scan)
 
 

@@ -42,6 +42,12 @@ email-validator==2.3.0
 # Email (Resend transactional)
 resend==2.29.0
 
+# Job queue — Arq + Redis. Replaces FastAPI BackgroundTasks for scan
+# execution so a SIGKILL'd uvicorn no longer leaves scans stuck in
+# 'running'. Scans run in a separate worker process; a janitor cron
+# marks crashed scans failed when their heartbeat goes stale.
+arq==0.28.0
+
 # Utilities
 tenacity==9.0.0  # retries for flaky AWS calls
 structlog==24.4.0  # structured logging
@@ -51,3 +57,4 @@ pytest==8.3.3
 pytest-asyncio==0.24.0
 pytest-timeout==2.4.0
 httpx==0.27.2
+fakeredis==2.35.1  # in-memory Redis for the arq round-trip integration test

@@ -120,10 +120,25 @@ async def _truncate_all():
 # ---------------------------------------------------------------------------
 @pytest.fixture
 async def test_engine(setup_database):
-    """Yields a fresh async engine (NullPool) per test."""
+    """Yields a fresh async engine (NullPool) per test.
+
+    Also patches `app.db.session.async_session_factory` to point at this
+    test engine for the duration of the test, so any code that opens a
+    session via the module-level factory (e.g., `app.tasks.scan` running
+    inside the Arq worker) hits the test DB rather than the prod one.
+    The `client` fixture does the same patch — using both fixtures in
+    the same test is safe; they patch to compatible factories.
+    """
+    from app.db import session as db_module
     engine = _make_engine()
-    yield engine
-    await engine.dispose()
+    Session = _make_session(engine)
+    original_factory = db_module.async_session_factory
+    db_module.async_session_factory = Session
+    try:
+        yield engine
+    finally:
+        db_module.async_session_factory = original_factory
+        await engine.dispose()
 
 
 @pytest.fixture(autouse=True)
@@ -183,14 +198,22 @@ async def connection(authenticated_client, db: AsyncSession) -> AWSConnection:
 async def client(setup_database):
     """httpx AsyncClient pointed at the FastAPI app with DB wired to the
     test engine. Does NOT trigger the ASGI lifespan; sets only what the
-    lifespan would set (aws_account_id). Row cleanup is centralized in
-    `_truncate_after_each`.
+    lifespan would set (aws_account_id, arq_pool). Row cleanup is
+    centralized in `_truncate_after_each`.
+
+    Arq pool is replaced with an AsyncMock so POST /api/scans returns
+    immediately without trying to talk to real Redis. Tests that want to
+    assert enqueue happened can read `app.state.arq_pool.enqueue_job`
+    directly. Tests that want the scan job to actually run should call
+    `app.tasks.scan._execute_scan` directly (see test_scan_resilience.py).
 
     Multi-tenancy note: `default_org_id` is no longer stashed on
     app.state — routes resolve org from the authenticated user's
     membership. Use the `authenticated_client` fixture (which creates a
     User + Org + Membership) for any test that hits a protected route.
     """
+    from unittest.mock import AsyncMock
+
     from httpx import ASGITransport, AsyncClient
 
     from app.api.main import app
@@ -200,12 +223,17 @@ async def client(setup_database):
     engine = _make_engine()
     Session = _make_session(engine)
 
-    # Patch module-level session factory (used by background tasks)
+    # Patch module-level session factory (used by the Arq worker / scan job)
     original_factory = db_module.async_session_factory
     db_module.async_session_factory = Session
 
     # Provide a test account ID so the CFN template endpoint works without a real env var
     app.state.aws_account_id = os.environ.get("DPDP_SCOUT_AWS_ACCOUNT_ID", "123456789012")
+
+    # Replace the Arq pool with an async mock — tests don't need real Redis.
+    # Tests that want to assert enqueue can do:
+    #   client.app.state.arq_pool.enqueue_job.assert_awaited_with(...)
+    app.state.arq_pool = AsyncMock()
 
     # Override the FastAPI get_db dependency for route handlers
     async def override_get_db():

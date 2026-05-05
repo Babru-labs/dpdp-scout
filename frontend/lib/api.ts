@@ -149,6 +149,11 @@ export type ScanRunning = {
 export type ScanFailed = {
   scan_id: string;
   status: "failed";
+  // Single human-readable string set by the worker on terminal failure
+  // (timeout / worker crash / unhandled exception). Prefer this for UI.
+  error_message: string | null;
+  // Structured per-stage error log from the orchestrator. Detailed but
+  // verbose; surface only on a "details" expander.
   errors: unknown[];
 };
 

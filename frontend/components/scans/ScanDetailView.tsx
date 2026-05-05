@@ -47,11 +47,16 @@ export function ScanDetailView({ scanId }: Props) {
           )}
           {scan?.status === "running" && <ScanRunningState />}
           {scan?.status === "failed" && (
-            <div className="flex flex-col items-center gap-3 py-16 text-center">
+            <div className="mx-auto flex max-w-xl flex-col items-center gap-3 py-16 text-center">
               <AlertTriangle className="h-8 w-8 text-severity-high" />
-              <p className="text-sm font-semibold text-foreground">Scan failed</p>
+              <p className="text-sm font-semibold text-foreground">
+                {scan.error_message?.includes("timed out")
+                  ? "Scan timed out"
+                  : "Scan failed"}
+              </p>
               <p className="text-xs text-muted-foreground">
-                The scanner encountered an error. Check the backend logs for details.
+                {scan.error_message ??
+                  "The scanner encountered an error. Check the backend logs for details."}
               </p>
             </div>
           )}
