@@ -78,6 +78,13 @@ async def _execute_scan(
         _heartbeat_loop(scan_id, settings.scan_heartbeat_interval_seconds)
     )
 
+    # True iff THIS invocation transitioned the scan to a terminal
+    # status (complete or failed). Used in the finally block to decide
+    # whether to dispatch notifications. Without this flag we'd also
+    # fire notifications on the "already terminal" idempotency-guard
+    # return path (double-fire on retry).
+    terminal_transitioned = False
+
     try:
         async with _db_session.async_session_factory() as session:
             scan = await session.get(Scan, scan_id)
@@ -100,6 +107,7 @@ async def _execute_scan(
                     "Connection not found or role_arn unset (was it deleted?).",
                 )
                 await session.commit()
+                terminal_transitioned = True
                 return
 
             logger.info(
@@ -124,6 +132,7 @@ async def _execute_scan(
                 logger.exception("scan.orchestrator_failed scan_id=%s", scan_id)
                 await _mark_failed(session, scan, str(exc)[:500])
                 await session.commit()
+                terminal_transitioned = True
                 return
 
             logger.info(
@@ -136,6 +145,7 @@ async def _execute_scan(
 
             await _persist_report(session, scan, report, connection)
             await session.commit()
+            terminal_transitioned = True
             logger.info(
                 "scan.complete scan_id=%s total_elapsed=%.1fs",
                 scan_id, time.monotonic() - t0,
@@ -149,12 +159,27 @@ async def _execute_scan(
             if scan is not None and scan.status == "running":
                 await _mark_failed(session, scan, str(exc)[:500])
                 await session.commit()
+                terminal_transitioned = True
     finally:
         heartbeat_task.cancel()
         try:
             await heartbeat_task
         except (asyncio.CancelledError, Exception):
             pass
+        # Dispatch notifications AFTER the scan is durably terminal.
+        # dispatch_for_scan has its own outer try/except and shouldn't
+        # raise; the extra safety net here exists so even a CODE bug in
+        # the dispatch module can't take the worker down with it. The
+        # local import avoids a notifications → tasks import cycle.
+        if terminal_transitioned:
+            try:
+                from app.notifications.dispatch import dispatch_for_scan
+                await dispatch_for_scan(scan_id)
+            except Exception:
+                logger.exception(
+                    "scan.dispatch_hook_failed scan_id=%s — scan record is unaffected",
+                    scan_id,
+                )
 
 
 async def _heartbeat_loop(scan_id: uuid.UUID, interval_seconds: float) -> None:

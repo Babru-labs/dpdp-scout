@@ -16,7 +16,14 @@ from arq.connections import RedisSettings
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routers import connections, health, scans, schedules, users
+from app.api.routers import (
+    connections,
+    health,
+    notifications,
+    scans,
+    schedules,
+    users,
+)
 from app.auth.backend import auth_backend
 from app.auth.users import fastapi_users
 from app.config import settings
@@ -78,6 +85,7 @@ app.add_middleware(
 app.include_router(connections.router)
 app.include_router(scans.router)
 app.include_router(schedules.router)  # /api/connections/{id}/schedule
+app.include_router(notifications.router)  # /api/notifications/channels[+prefs]
 app.include_router(health.router)
 app.include_router(users.router)  # /api/users/me/memberships (multi-tenancy)
 

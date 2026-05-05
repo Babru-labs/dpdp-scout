@@ -87,3 +87,30 @@ hard-delete after N months) before scaling beyond ~10 customers.
 **First noted:** Prompt 5 (scheduled scans), 2026-05-05
 **Severity:** LOW -- table bloat only at small customer counts
 **Blocking merge:** No
+
+---
+
+## OPS-DEFER: notifications_dispatched table for idempotency + audit
+
+When "retry notification" or external dispatch APIs land, add a
+notifications_dispatched(scan_id, event_type, channel_id, status,
+sent_at, error) table with UNIQUE(scan_id, event_type, channel_id) for
+idempotency. Audit log in Prompt 7 will start without this; add when a
+use case demands it.
+
+**First noted:** Prompt 6 (notifications), 2026-05-05
+**Severity:** LOW -- worker logs are sufficient for current scale
+**Blocking merge:** No
+
+---
+
+## OPS-DEFER: Slack incoming-webhook rate limiting
+
+Slack throttles incoming webhooks at ~1/sec per app. Bursty simultaneous
+scan completions could brown out a channel. Add a per-channel async
+send-queue or token-bucket throttle when a customer reports dropped
+notifications.
+
+**First noted:** Prompt 6 (notifications), 2026-05-05
+**Severity:** LOW -- single-channel throughput limit only at burst
+**Blocking merge:** No

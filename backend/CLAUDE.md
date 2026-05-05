@@ -134,6 +134,32 @@ clicked Run Scan), `'schedule'` (scheduler cron fire), or `'api'` (reserved for 
 triggers — webhooks, CLI). Existing rows backfilled to `'manual'` via the column default
 in migration 0007.
 
+### Notifications (`app/notifications/`)
+
+After a scan reaches a terminal status (`complete` or `failed`), `_execute_scan` calls
+`dispatch_for_scan` (wrapped in a defensive try/except) which loads the org's enabled
+notification channels and fans out per-event notifications. Three event types fire:
+
+- `scan.completed` — every successful scan
+- `scan.failed`    — every failed scan
+- `compliance.score_changed` — when |score - prev_score| ≥ threshold (default 5,
+  per-channel override via preference.config.threshold)
+
+Two channel types: Slack (incoming webhook, Block Kit message) and Email (Resend or
+StubSender). The `Channel` ABC in `app/notifications/channels.py` makes adding more
+(Discord, Teams, generic webhook) a one-class subclass + a registry update in
+`dispatch._instantiate_channel`.
+
+Critical invariant: `dispatch_for_scan` NEVER raises. The scan record is committed
+BEFORE dispatch runs, dispatch is wrapped in outer try/except, per-channel sends use
+`asyncio.gather(return_exceptions=True)`, and the worker's hook itself has yet another
+try/except as a final safety net. A flaky Slack webhook can't break scans for an org.
+
+Channel CRUD lives at `/api/notifications/channels[+/preferences/{event}+/test]`.
+Admin-only writes; viewer/member can read. Slack webhook URLs are masked on read
+(`https://hooks.slack.com/services/T.../B.../****`) so secrets don't spray onto every
+page load — admins re-paste the full URL when editing.
+
 Why a worker instead of BackgroundTasks: a `uvicorn` restart (deploy, OOM, ctrl-C) used to
 silently drop the in-flight coroutine. With Arq, the job stays in Redis until acknowledged;
 worker restart picks it back up. SIGKILL of the worker mid-scan is recovered by the janitor.

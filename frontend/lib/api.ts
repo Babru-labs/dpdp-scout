@@ -228,6 +228,37 @@ export type Membership = {
 };
 
 // ---------------------------------------------------------------------------
+// Notifications
+// ---------------------------------------------------------------------------
+
+export type ChannelType = "slack" | "email";
+
+export type NotificationEventType =
+  | "scan.completed"
+  | "scan.failed"
+  | "compliance.score_changed";
+
+export type NotificationPreference = {
+  event_type: NotificationEventType;
+  is_enabled: boolean;
+  // Currently only compliance.score_changed uses config: { threshold: number }
+  config: Record<string, unknown>;
+};
+
+export type NotificationChannel = {
+  id: string;
+  name: string;
+  channel_type: ChannelType;
+  // Slack: { webhook_url: string (masked on read) }
+  // Email: { to_address: string, cc?: string[] }
+  config: Record<string, unknown>;
+  is_enabled: boolean;
+  preferences: NotificationPreference[];
+  created_at: string;
+  updated_at: string;
+};
+
+// ---------------------------------------------------------------------------
 // API functions
 // ---------------------------------------------------------------------------
 
@@ -304,6 +335,56 @@ export const api = {
     get: (id: string) => request<ScanDetail>(`/api/scans/${id}`),
 
     list: () => request<ScanListItem[]>("/api/scans"),
+  },
+
+  notifications: {
+    listChannels: () =>
+      request<NotificationChannel[]>("/api/notifications/channels"),
+
+    getChannel: (id: string) =>
+      request<NotificationChannel>(`/api/notifications/channels/${id}`),
+
+    createChannel: (body: {
+      name: string;
+      channel_type: ChannelType;
+      config: Record<string, unknown>;
+      is_enabled?: boolean;
+    }) =>
+      request<NotificationChannel>("/api/notifications/channels", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+
+    updateChannel: (
+      id: string,
+      body: Partial<{ name: string; config: Record<string, unknown>; is_enabled: boolean }>,
+    ) =>
+      request<NotificationChannel>(`/api/notifications/channels/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      }),
+
+    deleteChannel: (id: string) =>
+      request<void>(`/api/notifications/channels/${id}`, { method: "DELETE" }),
+
+    upsertPreference: (
+      channelId: string,
+      eventType: NotificationEventType,
+      body: { is_enabled: boolean; config?: Record<string, unknown> },
+    ) =>
+      request<NotificationPreference>(
+        `/api/notifications/channels/${channelId}/preferences/${eventType}`,
+        { method: "PUT", body: JSON.stringify(body) },
+      ),
+
+    deletePreference: (channelId: string, eventType: NotificationEventType) =>
+      request<void>(
+        `/api/notifications/channels/${channelId}/preferences/${eventType}`,
+        { method: "DELETE" },
+      ),
+
+    testChannel: (id: string) =>
+      request<void>(`/api/notifications/channels/${id}/test`, { method: "POST" }),
   },
 
   schedules: {
