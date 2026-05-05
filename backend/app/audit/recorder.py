@@ -87,8 +87,9 @@ async def record_audit(
                 await s.commit()
     except Exception:
         # Don't propagate. The audited action matters more than the
-        # audit record. We log via the standard logger; if Sentry is
-        # configured it'll pick this up via its logging integration.
+        # audit record. We log via the standard logger; once an
+        # error-tracker is wired up at deploy time it'll pick this
+        # up via its logging integration.
         logger.exception(
             "audit.record_failed org_id=%s event_type=%s",
             org_id, event_type,
