@@ -120,10 +120,25 @@ async def _truncate_all():
 # ---------------------------------------------------------------------------
 @pytest.fixture
 async def test_engine(setup_database):
-    """Yields a fresh async engine (NullPool) per test."""
+    """Yields a fresh async engine (NullPool) per test.
+
+    Also patches `app.db.session.async_session_factory` to point at this
+    test engine for the duration of the test, so any code that opens a
+    session via the module-level factory (e.g., `app.tasks.scan` running
+    inside the Arq worker) hits the test DB rather than the prod one.
+    The `client` fixture does the same patch — using both fixtures in
+    the same test is safe; they patch to compatible factories.
+    """
+    from app.db import session as db_module
     engine = _make_engine()
-    yield engine
-    await engine.dispose()
+    Session = _make_session(engine)
+    original_factory = db_module.async_session_factory
+    db_module.async_session_factory = Session
+    try:
+        yield engine
+    finally:
+        db_module.async_session_factory = original_factory
+        await engine.dispose()
 
 
 @pytest.fixture(autouse=True)
