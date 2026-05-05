@@ -21,7 +21,9 @@ from typing import Optional
 
 from fastapi import Depends, Request
 from fastapi_users import BaseUserManager, UUIDIDMixin
-from fastapi_users.db import SQLAlchemyUserDatabase
+# Direct adapter import (see app/models/user.py for why we avoid the
+# fastapi_users.db re-export path).
+from fastapi_users_db_sqlalchemy import SQLAlchemyUserDatabase
 from sqlalchemy import select
 
 from app.audit.recorder import record_audit

@@ -9,6 +9,12 @@ type AuthContextValue = {
   user: User | null;
   memberships: Membership[];
   activeOrgId: string | null;
+  /**
+   * The current user's role in the active org. Null when no active
+   * membership (logged-out, or org-less user). RBAC-visible UI uses
+   * this to decide which controls to render.
+   */
+  currentRole: "admin" | "member" | "viewer" | null;
   isLoading: boolean;
   isAuthenticated: boolean;
   setActiveOrg: (orgId: string) => void;
@@ -82,12 +88,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     refetch();
   }, [refetch]);
 
+  const currentRole =
+    memberships.find((m) => m.org_id === activeOrgId)?.role ?? null;
+
   return (
     <AuthContext.Provider
       value={{
         user,
         memberships,
         activeOrgId,
+        currentRole,
         isLoading,
         isAuthenticated: user !== null,
         setActiveOrg,
@@ -108,6 +118,7 @@ const NULL_AUTH: AuthContextValue = {
   user: null,
   memberships: [],
   activeOrgId: null,
+  currentRole: null,
   isLoading: false,
   isAuthenticated: false,
   setActiveOrg: () => {},

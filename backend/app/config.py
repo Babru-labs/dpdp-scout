@@ -111,6 +111,43 @@ class Settings(BaseSettings):
     )
 
     # ------------------------------------------------------------------
+    # OAuth (Google) — optional; unset = OAuth login disabled
+    # ------------------------------------------------------------------
+    google_oauth_client_id: Optional[str] = Field(
+        default=None,
+        description=(
+            "Google OAuth client ID. Unset = the /api/auth/google/* "
+            "router is not mounted and the frontend hides the "
+            "'Continue with Google' button. Register a Web application "
+            "OAuth client in Google Cloud Console and paste the ID here."
+        ),
+    )
+    google_oauth_client_secret: Optional[str] = Field(
+        default=None,
+        description="Google OAuth client secret (paired with client_id).",
+    )
+    google_oauth_redirect_url: str = Field(
+        default="http://localhost:8000/api/auth/google/callback",
+        description=(
+            "OAuth redirect URI. MUST match what's registered in Google "
+            "Cloud Console exactly (down to the trailing slash). For "
+            "prod, set to https://api.<your-domain>/api/auth/google/callback."
+        ),
+    )
+
+    # ------------------------------------------------------------------
+    # Invites (closed-beta onboarding via tokenized email)
+    # ------------------------------------------------------------------
+    invite_token_lifetime_seconds: int = Field(
+        default=60 * 60 * 24 * 14,  # 14 days
+        description=(
+            "Invite token validity window. After this the recipient "
+            "must request a new invite from an admin. The token itself "
+            "is never stored — only its SHA-256 hash."
+        ),
+    )
+
+    # ------------------------------------------------------------------
     # Email (Resend transactional)
     # ------------------------------------------------------------------
     resend_api_key: Optional[str] = Field(

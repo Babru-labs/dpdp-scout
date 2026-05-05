@@ -52,6 +52,27 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+/**
+ * JSON-body POST that doesn't expect a JSON response — used for
+ * /api/auth/register-with-invite which returns 204 + Set-Cookie.
+ * Throws ApiError on non-2xx like `request()` does.
+ */
+async function formRequestNoBodyJSON(
+  path: string,
+  body: Record<string, unknown>,
+): Promise<void> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new ApiError(res.status, text);
+  }
+}
+
 // fastapi-users' login endpoint is form-encoded (OAuth2-password convention).
 // Request helper above is JSON-only, so login uses fetch() directly.
 async function formRequest(path: string, body: Record<string, string>): Promise<void> {
@@ -254,6 +275,39 @@ export type Membership = {
   role: "admin" | "member" | "viewer";
 };
 
+export type MembershipRole = "admin" | "member" | "viewer";
+
+// ---------------------------------------------------------------------------
+// Invites + team
+// ---------------------------------------------------------------------------
+
+export type InviteStatus = "pending" | "accepted" | "revoked" | "expired";
+
+export type InviteResponse = {
+  id: string;
+  email: string;
+  role: MembershipRole;
+  status: InviteStatus;
+  expires_at: string;
+  created_at: string;
+  invited_by_email: string | null;
+};
+
+export type InvitePreview = {
+  email: string;
+  org_name: string;
+  role: MembershipRole;
+  expires_at: string;
+};
+
+export type TeamMember = {
+  user_id: string;
+  email: string;
+  name: string | null;
+  role: MembershipRole;
+  joined_at: string | null;
+};
+
 // ---------------------------------------------------------------------------
 // Audit log
 // ---------------------------------------------------------------------------
@@ -358,6 +412,54 @@ export const api = {
       }),
 
     memberships: () => request<Membership[]>("/api/users/me/memberships"),
+
+    // Token-gated signup. Backend returns 204 + Set-Cookie (matches
+    // login UX) — caller should call refetch() afterward to populate
+    // user state.
+    registerWithInvite: (body: {
+      email: string;
+      password: string;
+      name?: string | null;
+      invite_token: string;
+    }) =>
+      formRequestNoBodyJSON("/api/auth/register-with-invite", body),
+
+    // Returns the full URL the browser should navigate to for the
+    // Google OAuth flow. Mounted only when the backend has client
+    // credentials configured; the frontend gates the button on
+    // NEXT_PUBLIC_GOOGLE_OAUTH_ENABLED separately.
+    googleLoginUrl: () => `${API_BASE}/api/auth/google/authorize`,
+  },
+
+  invites: {
+    list: () => request<InviteResponse[]>("/api/invites"),
+    create: (email: string, role: MembershipRole) =>
+      request<InviteResponse>("/api/invites", {
+        method: "POST",
+        body: JSON.stringify({ email, role }),
+      }),
+    revoke: (id: string) =>
+      request<void>(`/api/invites/${id}/revoke`, { method: "POST" }),
+    resend: (id: string) =>
+      request<InviteResponse>(`/api/invites/${id}/resend`, { method: "POST" }),
+    accept: (token: string) =>
+      request<{ invite_id: string; org_id: string; role: MembershipRole }>(
+        "/api/invites/accept",
+        { method: "POST", body: JSON.stringify({ token }) },
+      ),
+    preview: (token: string) =>
+      request<InvitePreview>(`/api/invites/preview/${encodeURIComponent(token)}`),
+  },
+
+  team: {
+    listMembers: () => request<TeamMember[]>("/api/team/members"),
+    changeRole: (userId: string, role: MembershipRole) =>
+      request<{ user_id: string; role: MembershipRole }>(
+        `/api/team/members/${userId}`,
+        { method: "PATCH", body: JSON.stringify({ role }) },
+      ),
+    removeMember: (userId: string) =>
+      request<void>(`/api/team/members/${userId}`, { method: "DELETE" }),
   },
 
   connections: {

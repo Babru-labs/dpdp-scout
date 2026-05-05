@@ -163,3 +163,51 @@ implicit contract is fine.
 **First noted:** Prompt 7 (audit logs), 2026-05-05
 **Severity:** LOW -- failures are local to the audit UI, easy to spot
 **Blocking merge:** No
+
+---
+
+## TECH-DEFER: fastapi-users.db import cycle workaround
+
+When `fastapi_users_db_sqlalchemy` is imported before
+`fastapi_users.db` finishes its conditional re-exports (e.g., via
+models that reference SQLAlchemyBaseOAuthAccountTableUUID),
+`from fastapi_users.db import SQLAlchemyBaseUserTableUUID` raises
+ImportError. We sidestep by importing the adapter classes directly
+from `fastapi_users_db_sqlalchemy` in user.py, auth/db.py,
+auth/manager.py. Worth filing upstream at
+https://github.com/fastapi-users/fastapi-users — the conditional
+re-export should re-run if the adapter package is later imported.
+Workaround documented inline in the affected files.
+
+**First noted:** Prompt 8 (auth Level 2), 2026-05-06
+**Severity:** LOW -- workaround is stable; cosmetic upstream issue
+**Blocking merge:** No
+
+---
+
+## SECURITY-DEFER: email verification + associate_by_email hardening
+
+Currently `associate_by_email=True` on the Google OAuth router
+means a Google login with email matching an existing email+password
+user attaches to that account without re-authentication. If the
+existing account was unverified (we don't enforce email
+verification in Auth Level 1), a squatter who registers
+email+password against someone else's unverified email could be
+inherited by the real Google owner — silently linking their
+identity to a password set by an attacker.
+
+Mitigation path:
+- Enforce email verification on email+password signup (require
+  clicking verification link before login works)
+- When OAuth associate_by_email triggers, check is_verified=True
+  on the existing user; if False, refuse to associate and force
+  verification first
+- Add to invite acceptance flow: invite-accepted users are
+  auto-verified (the invite email itself proves they own the address)
+
+This is an Auth Level 3 concern. Closed beta with manually-onboarded
+customers tolerates the risk.
+
+**First noted:** Prompt 8 (auth Level 2), 2026-05-06
+**Severity:** MEDIUM -- attack requires squatting unverified email pre-OAuth
+**Blocking merge:** No (closed-beta tolerable)

@@ -20,13 +20,16 @@ from app.api.routers import (
     audit,
     connections,
     health,
+    invites,
     notifications,
+    register_with_invite,
     scans,
     schedules,
+    team,
     users,
 )
 from app.auth.backend import auth_backend
-from app.auth.users import fastapi_users
+from app.auth.users import fastapi_users, get_oauth_router_or_none
 from app.config import settings
 from app.schemas.users import UserRead, UserUpdate  # noqa: F401  (UserCreate kept in schemas for future re-enable of register router)
 
@@ -88,6 +91,9 @@ app.include_router(scans.router)
 app.include_router(schedules.router)  # /api/connections/{id}/schedule
 app.include_router(notifications.router)  # /api/notifications/channels[+prefs]
 app.include_router(audit.router)  # /api/audit (read-only audit log)
+app.include_router(invites.router)  # /api/invites (closed-beta onboarding)
+app.include_router(team.router)  # /api/team/members (RBAC + last-admin guard)
+app.include_router(register_with_invite.router)  # /api/auth/register-with-invite
 app.include_router(health.router)
 app.include_router(users.router)  # /api/users/me/memberships (multi-tenancy)
 
@@ -99,6 +105,18 @@ app.include_router(
     prefix="/api/auth",
     tags=["auth"],
 )
+
+# Google OAuth — mounted only when client_id + secret are configured.
+# When unset, /api/auth/google/* simply doesn't exist and the frontend
+# hides the "Continue with Google" button (gated separately on
+# NEXT_PUBLIC_GOOGLE_OAUTH_ENABLED).
+_oauth_router = get_oauth_router_or_none()
+if _oauth_router is not None:
+    app.include_router(
+        _oauth_router,
+        prefix="/api/auth/google",
+        tags=["auth"],
+    )
 # Self-registration is intentionally disabled (closed-beta posture).
 # New customers are onboarded via scripts/create_customer.py, which
 # atomically creates User + Organization + Membership(role=admin).

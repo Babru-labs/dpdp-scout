@@ -32,6 +32,13 @@ export default function LoginPage() {
     }
   }
 
+  // Show "Continue with Google" only when the backend has the OAuth
+  // client configured. We mirror that signal via NEXT_PUBLIC_*; if
+  // the backend mounts the route without the env flag set on the
+  // frontend the user just won't see the button.
+  const googleEnabled =
+    process.env.NEXT_PUBLIC_GOOGLE_OAUTH_ENABLED === "true";
+
   return (
     <div className="flex min-h-screen items-center justify-center px-4">
       <div className="w-full max-w-sm space-y-6 rounded-lg border border-border bg-card p-6 shadow-sm">
@@ -39,6 +46,26 @@ export default function LoginPage() {
           <h1 className="text-xl font-semibold text-foreground">Sign in</h1>
           <p className="mt-1 text-sm text-muted-foreground">DPDP Scout</p>
         </div>
+
+        {googleEnabled && (
+          <>
+            <a
+              href={api.auth.googleLoginUrl()}
+              className="flex w-full items-center justify-center gap-2 rounded border border-border bg-background px-4 py-2 text-sm font-semibold text-foreground transition-colors hover:bg-secondary"
+            >
+              <span aria-hidden>🔑</span>
+              Continue with Google
+            </a>
+            <div className="flex items-center gap-3">
+              <div className="h-px flex-1 bg-border" />
+              <span className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                or sign in with email
+              </span>
+              <div className="h-px flex-1 bg-border" />
+            </div>
+          </>
+        )}
+
         <form onSubmit={onSubmit} className="space-y-4">
           <div>
             <label htmlFor="email" className="block text-xs font-medium text-foreground">Email</label>
