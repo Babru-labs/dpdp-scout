@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Activity, Link2, LogOut, Shield, User as UserIcon } from "lucide-react";
+import { Activity, Bell, Link2, LogOut, Shield, User as UserIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/components/auth/AuthProvider";
 
 const NAV = [
   { href: "/scans", label: "Scans", icon: Activity },
   { href: "/connections", label: "Connections", icon: Link2 },
+  { href: "/settings/notifications", label: "Notifications", icon: Bell },
 ];
 
 export function Sidebar() {

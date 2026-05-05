@@ -172,6 +172,32 @@ class Settings(BaseSettings):
     )
 
     # ------------------------------------------------------------------
+    # Notifications (Slack + email channels, dispatched from the worker)
+    # ------------------------------------------------------------------
+    notification_score_change_threshold: int = Field(
+        default=5,
+        description=(
+            "Default minimum compliance score delta (in absolute points) "
+            "to trigger compliance.score_changed event. Per-channel "
+            "preference may override via preference.config.threshold."
+        ),
+    )
+    notification_dispatch_timeout_seconds: int = Field(
+        default=10,
+        description=(
+            "Per-channel dispatch timeout. Slack/email sends exceeding "
+            "this are abandoned — never block scan completion."
+        ),
+    )
+    slack_webhook_max_retries: int = Field(
+        default=0,
+        description=(
+            "Retry count for failed Slack webhook calls. Default 0 — "
+            "flaky Slack should not delay scan completion."
+        ),
+    )
+
+    # ------------------------------------------------------------------
     # Logging
     # ------------------------------------------------------------------
     log_level: str = Field(default="INFO")
