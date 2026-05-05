@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { api } from "@/lib/api";
+import { authErrorMessage } from "@/lib/auth-errors";
 import { useAuth } from "@/components/auth/AuthProvider";
 
 export default function LoginPage() {
@@ -25,7 +26,7 @@ export default function LoginPage() {
       const next = searchParams.get("next") || "/scans";
       router.replace(next);
     } catch (err) {
-      setError("Invalid email or password.");
+      setError(authErrorMessage(err));
     } finally {
       setSubmitting(false);
     }

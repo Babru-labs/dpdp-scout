@@ -34,10 +34,26 @@ vi.mock("@/components/auth/AuthProvider", () => ({
   }),
 }));
 
-vi.mock("@/lib/api", () => ({
-  api: mockApi,
-  API_BASE: "http://localhost:8000",
-}));
+vi.mock("@/lib/api", () => {
+  // ApiError is referenced by authErrorMessage which the login form
+  // calls in its catch handler. Re-export so `instanceof ApiError`
+  // keeps working at the call site.
+  class ApiError extends Error {
+    status: number;
+    body: string;
+    constructor(status: number, body: string) {
+      super(`${status}: ${body}`);
+      this.name = "ApiError";
+      this.status = status;
+      this.body = body;
+    }
+  }
+  return {
+    api: mockApi,
+    API_BASE: "http://localhost:8000",
+    ApiError,
+  };
+});
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -70,7 +86,12 @@ describe("LoginPage", () => {
   });
 
   it("shows an error when login fails", async () => {
-    mockApi.auth.login.mockRejectedValueOnce(new Error("bad creds"));
+    // Use ApiError(401) so authErrorMessage maps it to the expected
+    // "Invalid email or password." copy. (Plain Error would surface
+    // as "Unexpected error" — that's the whole point of Prompt 7's
+    // login-error UX fix.)
+    const { ApiError } = await import("@/lib/api");
+    mockApi.auth.login.mockRejectedValueOnce(new ApiError(401, "Unauthorized"));
     render(<LoginPage />);
     fireEvent.change(screen.getByLabelText("Email"), {
       target: { value: "x@example.com" },

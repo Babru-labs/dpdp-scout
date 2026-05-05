@@ -1,4 +1,5 @@
 # Import all models here so Alembic's autogenerate can find them.
+from app.models.audit_event import AuditCategory, AuditEvent
 from app.models.aws_connection import AWSConnection
 from app.models.base import Base
 from app.models.data_store import ScannedDataStore
@@ -29,4 +30,6 @@ __all__ = [
     "NotificationPreference",
     "ChannelType",
     "EventType",
+    "AuditEvent",
+    "AuditCategory",
 ]

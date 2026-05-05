@@ -3,7 +3,7 @@
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 
 function ResetPasswordInner() {
   const router = useRouter();
@@ -29,7 +29,15 @@ function ResetPasswordInner() {
       setSuccess(true);
       setTimeout(() => router.replace("/login"), 1500);
     } catch (err) {
-      setError("Reset failed. The link may be expired — request a new one.");
+      // Token-expired is the dominant failure mode here, but network
+      // errors deserve their own message — same distinction as login.
+      if (err instanceof TypeError && /fetch|network/i.test(err.message)) {
+        setError("Can't reach the server. Check your connection or try again.");
+      } else if (err instanceof ApiError && err.status >= 500) {
+        setError(`Server error (${err.status}). Please try again in a moment.`);
+      } else {
+        setError("Reset failed. The link may be expired — request a new one.");
+      }
     } finally {
       setSubmitting(false);
     }

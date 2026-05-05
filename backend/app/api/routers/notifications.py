@@ -25,19 +25,21 @@ back to the UI is the whole point ("test failed: 404 Not Found").
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Optional
 from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import current_membership, parse_uuid, require_role
+from app.audit.recorder import record_audit
 from app.db.session import get_db
 from app.models import NotificationChannel, NotificationPreference
+from app.models.audit_event import AuditCategory
 from app.models.membership import Membership, MembershipRole
 from app.models.notification_channel import ChannelType
 from app.models.notification_preference import EventType
@@ -55,6 +57,19 @@ from app.schemas.notifications import (
 )
 
 router = APIRouter(prefix="/api/notifications", tags=["notifications"])
+
+
+def _audit_safe_config(channel_type: str, config: dict) -> dict:
+    """Strip secrets before persisting to audit metadata. Slack URLs end
+    in a per-channel secret token; we keep only the domain for audit
+    so the audit log itself never holds the live webhook."""
+    safe = {}
+    for k, v in (config or {}).items():
+        if k == "webhook_url" and channel_type == ChannelType.SLACK:
+            safe["webhook_url"] = "<redacted>"
+        else:
+            safe[k] = v
+    return safe
 
 
 # ---------------------------------------------------------------------------
@@ -147,6 +162,7 @@ async def get_channel(
 @router.post("/channels", status_code=201)
 async def create_channel(
     payload: ChannelCreateRequest,
+    request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
     membership: Annotated[Membership, Depends(require_role(MembershipRole.ADMIN))],
 ):
@@ -161,6 +177,21 @@ async def create_channel(
     await db.flush()  # populate channel.id
     for pref in _default_preferences(channel.id):
         db.add(pref)
+    await record_audit(
+        session=db,
+        org_id=membership.org_id,
+        actor_user_id=membership.user_id,
+        event_category=AuditCategory.CHANNEL,
+        event_type="channel.created",
+        resource_type="channel",
+        resource_id=channel.id,
+        metadata={
+            "name": channel.name,
+            "channel_type": channel.channel_type,
+            "config": _audit_safe_config(channel.channel_type, channel.config),
+        },
+        request=request,
+    )
     await db.commit()
     # Reload with preferences for the response.
     await db.refresh(channel, attribute_names=["preferences"])
@@ -171,16 +202,20 @@ async def create_channel(
 async def update_channel(
     channel_id: str,
     payload: ChannelUpdateRequest,
+    request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
     membership: Annotated[Membership, Depends(require_role(MembershipRole.ADMIN))],
 ):
     uid = parse_uuid(channel_id)
     channel = await _get_channel_for_org(uid, membership.org_id, db)
 
+    fields_changed: list[str] = []
     if payload.name is not None:
         channel.name = payload.name
+        fields_changed.append("name")
     if payload.is_enabled is not None:
         channel.is_enabled = payload.is_enabled
+        fields_changed.append("is_enabled")
     if payload.config is not None:
         # Re-validate the new config against the channel's existing
         # type — type itself is immutable.
@@ -189,7 +224,19 @@ async def update_channel(
         except Exception as e:
             raise HTTPException(status_code=422, detail=str(e))
         channel.config = payload.config
+        fields_changed.append("config")
 
+    await record_audit(
+        session=db,
+        org_id=membership.org_id,
+        actor_user_id=membership.user_id,
+        event_category=AuditCategory.CHANNEL,
+        event_type="channel.updated",
+        resource_type="channel",
+        resource_id=channel.id,
+        metadata={"fields_changed": fields_changed},
+        request=request,
+    )
     await db.commit()
     await db.refresh(channel, attribute_names=["preferences"])
     return _serialize_channel(channel)
@@ -198,12 +245,24 @@ async def update_channel(
 @router.delete("/channels/{channel_id}", status_code=204)
 async def delete_channel(
     channel_id: str,
+    request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
     membership: Annotated[Membership, Depends(require_role(MembershipRole.ADMIN))],
 ):
     uid = parse_uuid(channel_id)
     channel = await _get_channel_for_org(uid, membership.org_id, db, with_preferences=False)
     channel.deleted_at = datetime.utcnow()
+    await record_audit(
+        session=db,
+        org_id=membership.org_id,
+        actor_user_id=membership.user_id,
+        event_category=AuditCategory.CHANNEL,
+        event_type="channel.deleted",
+        resource_type="channel",
+        resource_id=channel.id,
+        metadata={"name": channel.name, "channel_type": channel.channel_type},
+        request=request,
+    )
     await db.commit()
     return None
 
@@ -216,6 +275,7 @@ async def upsert_preference(
     channel_id: str,
     event_type: str,
     payload: PreferenceUpsertRequest,
+    request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
     membership: Annotated[Membership, Depends(require_role(MembershipRole.ADMIN))],
 ):
@@ -243,6 +303,21 @@ async def upsert_preference(
         pref.is_enabled = payload.is_enabled
         pref.config = payload.config
 
+    await record_audit(
+        session=db,
+        org_id=membership.org_id,
+        actor_user_id=membership.user_id,
+        event_category=AuditCategory.CHANNEL,
+        event_type="channel.preference_updated",
+        resource_type="channel",
+        resource_id=channel.id,
+        metadata={
+            "event_type": et.value,
+            "is_enabled": payload.is_enabled,
+            "config": payload.config,
+        },
+        request=request,
+    )
     await db.commit()
     await db.refresh(pref)
     return {
@@ -259,6 +334,7 @@ async def upsert_preference(
 async def delete_preference(
     channel_id: str,
     event_type: str,
+    request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
     membership: Annotated[Membership, Depends(require_role(MembershipRole.ADMIN))],
 ):
@@ -276,6 +352,17 @@ async def delete_preference(
     if pref is None:
         raise HTTPException(status_code=404, detail="Preference not found")
     pref.is_enabled = False
+    await record_audit(
+        session=db,
+        org_id=membership.org_id,
+        actor_user_id=membership.user_id,
+        event_category=AuditCategory.CHANNEL,
+        event_type="channel.preference_updated",
+        resource_type="channel",
+        resource_id=channel.id,
+        metadata={"event_type": et.value, "is_enabled": False},
+        request=request,
+    )
     await db.commit()
     return None
 
@@ -286,6 +373,7 @@ async def delete_preference(
 @router.post("/channels/{channel_id}/test", status_code=204)
 async def test_channel(
     channel_id: str,
+    request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
     membership: Annotated[Membership, Depends(require_role(MembershipRole.ADMIN))],
 ):
@@ -320,20 +408,37 @@ async def test_channel(
     else:
         raise HTTPException(status_code=400, detail=f"Unsupported channel type: {channel.channel_type}")
 
+    success = False
+    error_detail: Optional[str] = None
     try:
         await instance.send(payload)
+        success = True
     except httpx.HTTPStatusError as e:
-        raise HTTPException(
-            status_code=502,
-            detail=_friendly_http_error(channel.channel_type, e),
-        )
+        error_detail = _friendly_http_error(channel.channel_type, e)
     except Exception as e:
-        # Echo the underlying error so the admin can debug the URL /
-        # address. Distinct from dispatch where we swallow.
-        raise HTTPException(
-            status_code=502,
-            detail=f"Test send failed: {type(e).__name__}: {e}",
-        )
+        error_detail = f"Test send failed: {type(e).__name__}: {e}"
+
+    # Audit fires either way — both successes and failures are useful
+    # signal in the audit trail.
+    await record_audit(
+        session=db,
+        org_id=membership.org_id,
+        actor_user_id=membership.user_id,
+        event_category=AuditCategory.CHANNEL,
+        event_type="channel.test_sent",
+        resource_type="channel",
+        resource_id=channel.id,
+        metadata={
+            "success": success,
+            "channel_type": channel.channel_type,
+            "error": error_detail,
+        },
+        request=request,
+    )
+    await db.commit()
+
+    if not success:
+        raise HTTPException(status_code=502, detail=error_detail)
 
     return None
 

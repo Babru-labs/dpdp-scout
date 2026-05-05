@@ -16,7 +16,15 @@ from arq.connections import RedisSettings
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+# Sentry init runs before the FastAPI app is constructed so the
+# integrations can patch Starlette's middleware stack at the right
+# moment. Guarded by SENTRY_DSN — no-op when unset.
+from app.observability import init_sentry  # noqa: E402
+
+init_sentry(process="api")
+
 from app.api.routers import (
+    audit,
     connections,
     health,
     notifications,
@@ -86,6 +94,7 @@ app.include_router(connections.router)
 app.include_router(scans.router)
 app.include_router(schedules.router)  # /api/connections/{id}/schedule
 app.include_router(notifications.router)  # /api/notifications/channels[+prefs]
+app.include_router(audit.router)  # /api/audit (read-only audit log)
 app.include_router(health.router)
 app.include_router(users.router)  # /api/users/me/memberships (multi-tenancy)
 

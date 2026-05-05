@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { api } from "@/lib/api";
+import { authErrorMessage } from "@/lib/auth-errors";
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
@@ -19,7 +20,7 @@ export default function ForgotPasswordPage() {
       // Server returns 202 even if the email isn't registered (no user enumeration).
       setSubmitted(true);
     } catch (err) {
-      setError("Could not send reset email. Try again shortly.");
+      setError(authErrorMessage(err));
     } finally {
       setSubmitting(false);
     }

@@ -32,8 +32,10 @@ from typing import Any
 
 from sqlalchemy import select
 
+from app.audit.recorder import record_audit
 from app.db import session as _db_session
 from app.models import AWSConnection, Scan, ScanSchedule
+from app.models.audit_event import AuditCategory
 from app.services.schedule_advance import advance_schedule
 
 logger = logging.getLogger(__name__)
@@ -99,10 +101,29 @@ async def enqueue_due_scans(ctx: dict[str, Any] | None = None) -> int:
                 status="running",
                 started_at=now,
                 triggered_by="schedule",
+                # triggered_by_user_id intentionally NULL — the cron is
+                # the actor, not a user.
                 errors=[],
             )
             session.add(scan)
             await session.flush()  # populate scan.id
+
+            await record_audit(
+                session=session,
+                org_id=schedule.org_id,
+                actor_user_id=None,
+                actor_label="system:scheduler",
+                event_category=AuditCategory.SCAN,
+                event_type="scan.triggered",
+                resource_type="scan",
+                resource_id=scan.id,
+                metadata={
+                    "schedule_id": str(schedule.id),
+                    "connection_id": str(connection.id),
+                    "sample_size": schedule.sample_size,
+                    "triggered_by": "schedule",
+                },
+            )
 
             await arq_pool.enqueue_job(
                 "run_scan_job",

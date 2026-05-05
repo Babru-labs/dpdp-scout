@@ -14,6 +14,25 @@ export function getActiveOrgId(): string | null {
   return _activeOrgId;
 }
 
+/**
+ * Typed error for non-2xx responses. Lets call sites distinguish
+ * "server said no" (any ApiError instance) from "couldn't reach the
+ * server" (a TypeError thrown by fetch itself).
+ *
+ * Login form depends on this distinction to decide between
+ *   "Invalid email or password"  vs  "Can't reach the server".
+ */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly body: string;
+  constructor(status: number, body: string) {
+    super(`${status}: ${body}`);
+    this.name = "ApiError";
+    this.status = status;
+    this.body = body;
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -27,7 +46,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const body = await res.text();
-    throw new Error(`${res.status} ${res.statusText}: ${body}`);
+    throw new ApiError(res.status, body);
   }
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
@@ -44,7 +63,7 @@ async function formRequest(path: string, body: Record<string, string>): Promise<
   });
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`${res.status} ${res.statusText}: ${text}`);
+    throw new ApiError(res.status, text);
   }
 }
 
@@ -167,12 +186,20 @@ export type Gap = {
   remediation: string;
 };
 
-export type ScanRunning = {
+// Common attribution fields surfaced on every status flavor so the
+// UI can render "Manual · alice@example.com" or "Schedule" without
+// type-checking which variant it has.
+type ScanAttribution = {
+  triggered_by: "manual" | "schedule" | "api";
+  triggered_by_user_email: string | null;
+};
+
+export type ScanRunning = ScanAttribution & {
   scan_id: string;
   status: "running";
 };
 
-export type ScanFailed = {
+export type ScanFailed = ScanAttribution & {
   scan_id: string;
   status: "failed";
   // Single human-readable string set by the worker on terminal failure
@@ -183,7 +210,7 @@ export type ScanFailed = {
   errors: unknown[];
 };
 
-export type ScanComplete = {
+export type ScanComplete = ScanAttribution & {
   scan_id: string;
   status: "complete";
   started_at: string;
@@ -225,6 +252,38 @@ export type Membership = {
   org_id: string;
   org_name: string;
   role: "admin" | "member" | "viewer";
+};
+
+// ---------------------------------------------------------------------------
+// Audit log
+// ---------------------------------------------------------------------------
+
+export type AuditCategory =
+  | "auth"
+  | "connection"
+  | "scan"
+  | "schedule"
+  | "channel"
+  | "settings"
+  | "system";
+
+export type AuditEvent = {
+  id: string;
+  created_at: string;
+  actor_user_id: string | null;
+  actor_email: string | null;
+  actor_label: string | null;
+  event_category: AuditCategory;
+  event_type: string;
+  resource_type: string | null;
+  resource_id: string | null;
+  metadata: Record<string, unknown>;
+  ip_address: string | null;
+};
+
+export type AuditEventListResponse = {
+  events: AuditEvent[];
+  next_cursor: string | null;
 };
 
 // ---------------------------------------------------------------------------
@@ -385,6 +444,29 @@ export const api = {
 
     testChannel: (id: string) =>
       request<void>(`/api/notifications/channels/${id}/test`, { method: "POST" }),
+  },
+
+  audit: {
+    list: (params: {
+      cursor?: string;
+      limit?: number;
+      category?: AuditCategory;
+      event_type?: string;
+      actor_user_id?: string;
+      resource_type?: string;
+      resource_id?: string;
+      since?: string;
+      until?: string;
+    }) => {
+      const qs = new URLSearchParams();
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && v !== "") qs.append(k, String(v));
+      });
+      const q = qs.toString();
+      return request<AuditEventListResponse>(
+        `/api/audit${q ? `?${q}` : ""}`,
+      );
+    },
   },
 
   schedules: {

@@ -27,9 +27,11 @@ from typing import Any
 
 from sqlalchemy import func, select
 
+from app.audit.recorder import record_audit
 from app.config import settings
 from app.db import session as _db_session
 from app.models import Scan
+from app.models.audit_event import AuditCategory
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +67,23 @@ async def mark_stuck_scans_failed(ctx: dict[str, Any] | None = None) -> int:
             scan.error_message = (
                 f"Scan timed out — no heartbeat for over {timeout_s}s. "
                 "The worker process may have crashed or been restarted."
+            )
+            await record_audit(
+                session=session,
+                org_id=scan.org_id,
+                actor_user_id=None,
+                actor_label="system:janitor",
+                event_category=AuditCategory.SCAN,
+                event_type="scan.timed_out",
+                resource_type="scan",
+                resource_id=scan.id,
+                metadata={
+                    "timeout_seconds": timeout_s,
+                    "last_heartbeat_at": (
+                        scan.heartbeat_at.isoformat()
+                        if scan.heartbeat_at else None
+                    ),
+                },
             )
             logger.warning(
                 "janitor.marked_failed scan_id=%s last_heartbeat=%s started_at=%s",

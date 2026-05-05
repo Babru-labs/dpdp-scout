@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { api } from "@/lib/api";
+import { authErrorMessage } from "@/lib/auth-errors";
 import { useAuth } from "@/components/auth/AuthProvider";
 
 export default function SignupPage() {
@@ -25,7 +26,7 @@ export default function SignupPage() {
       await refetch();
       router.replace("/scans");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Signup failed.");
+      setError(authErrorMessage(err));
     } finally {
       setSubmitting(false);
     }
