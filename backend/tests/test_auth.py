@@ -14,6 +14,24 @@ import pytest
 from tests.conftest import _create_user_and_membership, _make_engine, _make_session
 
 
+class TestOAuthAccountTableName:
+    """Regression guard for the bug where SQLAlchemyBaseOAuthAccountTableUUID's
+    default __tablename__ ("oauth_account", singular) didn't match
+    migration 0011 ("oauth_accounts", plural). Every login was breaking
+    with `relation "oauth_account" does not exist` because the
+    OAuthAccount relationship loads eagerly on user lookup.
+
+    The full login tests below also implicitly cover this — if the
+    LEFT JOIN to oauth_accounts is wrong, login.test fixtures would
+    raise. This unit assertion fails fast and points directly at the
+    cause if the override is ever removed.
+    """
+
+    def test_tablename_matches_migration(self):
+        from app.models.oauth_account import OAuthAccount
+        assert OAuthAccount.__tablename__ == "oauth_accounts"
+
+
 class TestRegisterDisabled:
     """Self-registration is intentionally disabled in closed beta — the
     register router is commented out in main.py. New customers come in

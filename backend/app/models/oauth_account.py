@@ -30,6 +30,14 @@ from app.models.base import Base
 
 
 class OAuthAccount(SQLAlchemyBaseOAuthAccountTableUUID, Base):
+    # Explicit override — `SQLAlchemyBaseOAuthAccountTableUUID` defaults
+    # __tablename__ to "oauth_account" (singular) but migration 0011
+    # created "oauth_accounts" (plural, matching every other table in
+    # this app). Without this override, every user lookup blows up
+    # with `relation "oauth_account" does not exist` because the
+    # OAuthAccount relationship is loaded eagerly via lazy="joined".
+    __tablename__ = "oauth_accounts"
+
     user_id: Mapped[uuid.UUID] = mapped_column(
         GUID,
         ForeignKey("users.id", ondelete="cascade"),
