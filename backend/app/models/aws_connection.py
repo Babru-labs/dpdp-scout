@@ -12,6 +12,7 @@ from app.models.base import Base, TimestampMixin, SoftDeleteMixin
 if TYPE_CHECKING:
     from app.models.organization import Organization
     from app.models.scan import Scan
+    from app.models.scan_schedule import ScanSchedule
 
 
 class AWSConnection(TimestampMixin, SoftDeleteMixin, Base):
@@ -37,3 +38,15 @@ class AWSConnection(TimestampMixin, SoftDeleteMixin, Base):
 
     organization: Mapped["Organization"] = relationship(back_populates="connections")
     scans: Mapped[list["Scan"]] = relationship(back_populates="connection")
+    # At most one active schedule per connection (enforced by partial unique
+    # index in migration 0007). viewonly=True because schedule mutations go
+    # through the schedules router, not via connection edits.
+    schedule: Mapped[Optional["ScanSchedule"]] = relationship(
+        back_populates="connection",
+        uselist=False,
+        primaryjoin=(
+            "and_(AWSConnection.id == ScanSchedule.connection_id, "
+            "ScanSchedule.deleted_at.is_(None))"
+        ),
+        viewonly=True,
+    )

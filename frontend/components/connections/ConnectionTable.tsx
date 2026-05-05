@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { MoreHorizontal, PlayCircle } from "lucide-react";
+import { Clock, MoreHorizontal, PlayCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { Connection } from "@/lib/api";
 
@@ -93,11 +93,33 @@ export function ConnectionTable({
                 onClick={() => router.push(`/connections/${conn.connection_id}`)}
                 className="cursor-pointer hover:bg-secondary/30 transition-colors"
               >
-                {/* Name */}
+                {/* Name (+ schedule indicator) */}
                 <td className="py-3 pl-5 pr-3">
-                  <span className="text-xs font-medium text-foreground">
-                    {conn.name ?? conn.connection_id.slice(0, 8)}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-medium text-foreground">
+                      {conn.name ?? conn.connection_id.slice(0, 8)}
+                    </span>
+                    {conn.schedule_summary && (
+                      <span
+                        title={
+                          conn.schedule_summary.paused
+                            ? "Schedule paused"
+                            : `Scheduled (${conn.schedule_summary.cadence})`
+                        }
+                        className={cn(
+                          "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide",
+                          conn.schedule_summary.paused
+                            ? "bg-secondary text-muted-foreground"
+                            : "bg-grade-a-surface text-grade-a",
+                        )}
+                      >
+                        <Clock className="h-2.5 w-2.5" />
+                        {conn.schedule_summary.paused
+                          ? "Paused"
+                          : conn.schedule_summary.cadence}
+                      </span>
+                    )}
+                  </div>
                 </td>
                 {/* Region */}
                 <td className="px-3 py-3">

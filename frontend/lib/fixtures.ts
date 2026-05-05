@@ -91,6 +91,7 @@ export const DEMO_CONNECTION_DETAIL: ConnectionDetail = {
   last_scanned_at: "2026-04-25T08:42:10.000Z",
   created_at: "2026-04-20T10:00:00.000Z",
   launch_stack_url: null,
+  schedule: null,
   scans: [
     {
       scan_id: "019dc3cc-f62f-7b26-82b4-77eb62e28b5e",
@@ -125,6 +126,7 @@ export const DEMO_CONNECTION_LIST: Connection[] = [
     verified_at: "2026-04-24T12:00:00.000Z",
     last_scanned_at: "2026-04-25T08:42:10.000Z",
     launch_stack_url: null,
+    schedule_summary: null,
   },
   {
     connection_id: "019dc3cc-f62f-7b26-82b4-77eb62e28b5b",
@@ -135,6 +137,7 @@ export const DEMO_CONNECTION_LIST: Connection[] = [
     verified_at: "2026-04-23T09:00:00.000Z",
     last_scanned_at: "2026-04-24T14:15:00.000Z",
     launch_stack_url: null,
+    schedule_summary: null,
   },
   {
     connection_id: "019dc3cc-f62f-7b26-82b4-77eb62e28b5c",
@@ -145,6 +148,7 @@ export const DEMO_CONNECTION_LIST: Connection[] = [
     verified_at: null,
     last_scanned_at: null,
     launch_stack_url: null,
+    schedule_summary: null,
   },
   {
     connection_id: "019dc3cc-f62f-7b26-82b4-77eb62e28b5d",
@@ -155,6 +159,7 @@ export const DEMO_CONNECTION_LIST: Connection[] = [
     verified_at: null,
     last_scanned_at: null,
     launch_stack_url: null,
+    schedule_summary: null,
   },
 ];
 
