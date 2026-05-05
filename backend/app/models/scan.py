@@ -43,6 +43,14 @@ class Scan(TimestampMixin, SoftDeleteMixin, Base):
     triggered_by: Mapped[str] = mapped_column(
         String(16), nullable=False, default="manual"
     )
+    # NULL for schedule/api/legacy rows; set to the user's id for
+    # manual triggers so the audit trail can attribute "Babru ran this
+    # scan" without joining the audit log. Migration 0010.
+    triggered_by_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
 
     started_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)

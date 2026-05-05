@@ -37,10 +37,12 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.audit.recorder import record_audit
 from app.compliance.orchestrator import ScanOrchestrator, ScanReport
 from app.config import settings
 from app.db import session as _db_session
 from app.models import AWSConnection, Finding, Gap, Scan, ScannedDataStore
+from app.models.audit_event import AuditCategory
 from app.scanners.aws_scanner import AWSScanner
 
 logger = logging.getLogger(__name__)
@@ -205,12 +207,23 @@ async def _heartbeat_loop(scan_id: uuid.UUID, interval_seconds: float) -> None:
 
 
 async def _mark_failed(session: AsyncSession, scan: Scan, error: str) -> None:
-    """Sets terminal-failed state. Caller must commit."""
+    """Sets terminal-failed state + emits scan.failed audit. Caller must commit."""
     scan.status = "failed"
     scan.completed_at = datetime.utcnow()
     scan.error_message = error
     # heartbeat_at intentionally preserved — useful for diagnosing
     # how far the worker got before it died.
+    await record_audit(
+        session=session,
+        org_id=scan.org_id,
+        actor_user_id=None,
+        actor_label="system:worker",
+        event_category=AuditCategory.SCAN,
+        event_type="scan.failed",
+        resource_type="scan",
+        resource_id=scan.id,
+        metadata={"error_message": error},
+    )
 
 
 async def _persist_report(
@@ -275,3 +288,21 @@ async def _persist_report(
     scan.errors = [e.model_dump() for e in report.errors]
 
     connection.last_scanned_at = datetime.utcnow()
+
+    await record_audit(
+        session=session,
+        org_id=scan.org_id,
+        actor_user_id=None,
+        actor_label="system:worker",
+        event_category=AuditCategory.SCAN,
+        event_type="scan.completed",
+        resource_type="scan",
+        resource_id=scan.id,
+        metadata={
+            "compliance_score": scan.compliance_score,
+            "compliance_grade": scan.compliance_grade,
+            "data_stores_scanned": scan.data_stores_scanned,
+            "findings_count": len(report.findings),
+            "gaps_count": len(report.gaps),
+        },
+    )

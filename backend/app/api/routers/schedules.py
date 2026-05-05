@@ -23,14 +23,16 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import current_membership, parse_uuid, require_role
 from app.api.routers.connections import _get_connection_for_org
+from app.audit.recorder import record_audit
 from app.db.session import get_db
 from app.models import AWSConnection, ScanSchedule
+from app.models.audit_event import AuditCategory
 from app.models.membership import Membership, MembershipRole
 from app.schemas.schedules import (
     ScheduleCreateRequest,
@@ -89,6 +91,7 @@ async def get_schedule(
 async def create_schedule(
     connection_id: str,
     payload: ScheduleCreateRequest,
+    request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
     membership: Annotated[Membership, Depends(require_role(MembershipRole.ADMIN))],
 ):
@@ -131,6 +134,23 @@ async def create_schedule(
         next_run_at=next_run_at,
     )
     db.add(schedule)
+    await db.flush()
+    await record_audit(
+        session=db,
+        org_id=membership.org_id,
+        actor_user_id=membership.user_id,
+        event_category=AuditCategory.SCHEDULE,
+        event_type="schedule.created",
+        resource_type="schedule",
+        resource_id=schedule.id,
+        metadata={
+            "connection_id": str(connection.id),
+            "cadence": str(payload.cadence),
+            "hour_utc": payload.hour_utc,
+            "replaced_existing": existing is not None,
+        },
+        request=request,
+    )
     await db.commit()
     await db.refresh(schedule)
     return schedule
@@ -140,6 +160,7 @@ async def create_schedule(
 async def update_schedule(
     connection_id: str,
     payload: ScheduleUpdateRequest,
+    request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
     membership: Annotated[Membership, Depends(require_role(MembershipRole.ADMIN))],
 ):
@@ -190,6 +211,23 @@ async def update_schedule(
             reference=datetime.utcnow(),
         )
 
+    await record_audit(
+        session=db,
+        org_id=membership.org_id,
+        actor_user_id=membership.user_id,
+        event_category=AuditCategory.SCHEDULE,
+        event_type="schedule.updated",
+        resource_type="schedule",
+        resource_id=schedule.id,
+        metadata={
+            "connection_id": str(connection.id),
+            "fields_changed": [
+                k for k, v in payload.model_dump(exclude_none=True).items()
+            ],
+            "timing_recomputed": timing_changed,
+        },
+        request=request,
+    )
     await db.commit()
     await db.refresh(schedule)
     return schedule
@@ -198,6 +236,7 @@ async def update_schedule(
 @router.delete("", status_code=204)
 async def delete_schedule(
     connection_id: str,
+    request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
     membership: Annotated[Membership, Depends(require_role(MembershipRole.ADMIN))],
 ):
@@ -206,6 +245,17 @@ async def delete_schedule(
     if schedule is None:
         raise HTTPException(status_code=404, detail="Schedule not found")
     schedule.deleted_at = datetime.utcnow()
+    await record_audit(
+        session=db,
+        org_id=membership.org_id,
+        actor_user_id=membership.user_id,
+        event_category=AuditCategory.SCHEDULE,
+        event_type="schedule.deleted",
+        resource_type="schedule",
+        resource_id=schedule.id,
+        metadata={"connection_id": str(connection.id)},
+        request=request,
+    )
     await db.commit()
     return None
 
@@ -213,19 +263,21 @@ async def delete_schedule(
 @router.post("/pause", response_model=ScheduleResponse)
 async def pause_schedule(
     connection_id: str,
+    request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
     membership: Annotated[Membership, Depends(require_role(MembershipRole.ADMIN))],
 ):
-    return await _set_paused(connection_id, paused=True, db=db, membership=membership)
+    return await _set_paused(connection_id, paused=True, db=db, membership=membership, request=request)
 
 
 @router.post("/resume", response_model=ScheduleResponse)
 async def resume_schedule(
     connection_id: str,
+    request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
     membership: Annotated[Membership, Depends(require_role(MembershipRole.ADMIN))],
 ):
-    return await _set_paused(connection_id, paused=False, db=db, membership=membership)
+    return await _set_paused(connection_id, paused=False, db=db, membership=membership, request=request)
 
 
 async def _set_paused(
@@ -234,12 +286,24 @@ async def _set_paused(
     paused: bool,
     db: AsyncSession,
     membership: Membership,
+    request: Request,
 ) -> ScanSchedule:
     connection = await _resolve_connection(connection_id, membership, db)
     schedule = await _get_active_schedule(connection.id, db)
     if schedule is None:
         raise HTTPException(status_code=404, detail="Schedule not found")
     schedule.paused = paused
+    await record_audit(
+        session=db,
+        org_id=membership.org_id,
+        actor_user_id=membership.user_id,
+        event_category=AuditCategory.SCHEDULE,
+        event_type="schedule.paused" if paused else "schedule.resumed",
+        resource_type="schedule",
+        resource_id=schedule.id,
+        metadata={"connection_id": str(connection.id)},
+        request=request,
+    )
     await db.commit()
     await db.refresh(schedule)
     return schedule

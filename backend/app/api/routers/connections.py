@@ -24,7 +24,7 @@ from typing import Annotated
 from urllib.parse import quote
 
 from botocore.exceptions import ClientError
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,9 +35,11 @@ from app.api.dependencies import (
     parse_uuid,
     require_role,
 )
+from app.audit.recorder import record_audit
 from app.config import settings
 from app.db.session import get_db
 from app.models import AWSConnection, Finding, Gap, Scan, ScanSchedule
+from app.models.audit_event import AuditCategory
 from app.models.membership import Membership, MembershipRole
 from app.schemas.connections import (
     ConnectionCreateRequest,
@@ -202,7 +204,8 @@ async def _get_connection_for_org(
 # ---------------------------------------------------------------------------
 @router.post("", status_code=201)
 async def create_connection(
-    request: ConnectionCreateRequest,
+    payload: ConnectionCreateRequest,
+    request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
     membership: Annotated[Membership, Depends(require_role(MembershipRole.ADMIN))],
 ):
@@ -210,11 +213,23 @@ async def create_connection(
     CloudFormation template URL the customer deploys in their AWS account."""
     connection = AWSConnection(
         org_id=membership.org_id,
-        name=request.name,
+        name=payload.name,
         external_id=secrets.token_urlsafe(32),
-        region=request.region,
+        region=payload.region,
     )
     db.add(connection)
+    await db.flush()  # populate connection.id for the audit row
+    await record_audit(
+        session=db,
+        org_id=membership.org_id,
+        actor_user_id=membership.user_id,
+        event_category=AuditCategory.CONNECTION,
+        event_type="connection.created",
+        resource_type="connection",
+        resource_id=connection.id,
+        metadata={"name": connection.name, "region": connection.region},
+        request=request,
+    )
     await db.commit()
     await db.refresh(connection)
     return {
@@ -349,7 +364,8 @@ async def get_connection(
 @router.post("/{connection_id}/verify")
 async def verify_connection(
     connection_id: str,
-    request: ConnectionVerifyRequest,
+    payload: ConnectionVerifyRequest,
+    request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
     membership: Annotated[Membership, Depends(require_role(MembershipRole.ADMIN))],
 ):
@@ -357,13 +373,39 @@ async def verify_connection(
     uid = parse_uuid(connection_id)
     connection = await _get_connection_for_org(uid, membership.org_id, db)
 
-    connection.role_arn = request.role_arn
+    connection.role_arn = payload.role_arn
     try:
-        result = verify_role_assumption(request.role_arn, connection.external_id)
+        result = verify_role_assumption(payload.role_arn, connection.external_id)
         connection.verified_at = datetime.utcnow()
+        await record_audit(
+            session=db,
+            org_id=membership.org_id,
+            actor_user_id=membership.user_id,
+            event_category=AuditCategory.CONNECTION,
+            event_type="connection.verified",
+            resource_type="connection",
+            resource_id=connection.id,
+            metadata={"role_arn": payload.role_arn, "success": True},
+            request=request,
+        )
         await db.commit()
         return result
     except ClientError as e:
+        await record_audit(
+            session=db,
+            org_id=membership.org_id,
+            actor_user_id=membership.user_id,
+            event_category=AuditCategory.CONNECTION,
+            event_type="connection.verified",
+            resource_type="connection",
+            resource_id=connection.id,
+            metadata={
+                "role_arn": payload.role_arn,
+                "success": False,
+                "error": e.response.get("Error", {}).get("Message"),
+            },
+            request=request,
+        )
         await db.commit()  # persist role_arn so status becomes "failed"
         raise HTTPException(
             status_code=400,
@@ -374,6 +416,7 @@ async def verify_connection(
 @router.delete("/{connection_id}", status_code=204)
 async def delete_connection(
     connection_id: str,
+    request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
     membership: Annotated[Membership, Depends(require_role(MembershipRole.ADMIN))],
 ):
@@ -381,6 +424,17 @@ async def delete_connection(
     uid = parse_uuid(connection_id)
     connection = await _get_connection_for_org(uid, membership.org_id, db)
     connection.deleted_at = datetime.utcnow()
+    await record_audit(
+        session=db,
+        org_id=membership.org_id,
+        actor_user_id=membership.user_id,
+        event_category=AuditCategory.CONNECTION,
+        event_type="connection.deleted",
+        resource_type="connection",
+        resource_id=connection.id,
+        metadata={"name": connection.name},
+        request=request,
+    )
     await db.commit()
     return Response(status_code=204)
 

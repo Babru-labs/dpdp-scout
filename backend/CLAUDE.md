@@ -160,6 +160,44 @@ Admin-only writes; viewer/member can read. Slack webhook URLs are masked on read
 (`https://hooks.slack.com/services/T.../B.../****`) so secrets don't spray onto every
 page load — admins re-paste the full URL when editing.
 
+### Audit log (`app/audit/` + `app/api/routers/audit.py`)
+
+Append-only `audit_events` table records auth, connection, scan, schedule, channel,
+and system actions. `record_audit(...)` (in `app/audit/recorder.py`) is the single
+write site — wired into UserManager hooks, every router mutation, the worker's
+scan terminal paths, the janitor, and the scheduler. It supports two modes: atomic
+(caller passes its session, atomic with the action) and standalone (opens its own
+session). It NEVER raises — losing an audit event is preferable to losing the
+underlying action.
+
+System events (worker / scheduler / janitor) set `actor_user_id=NULL` and
+`actor_label='system:worker' | 'system:scheduler' | 'system:janitor'` instead.
+Slack webhook URLs are redacted in audit metadata to keep the audit log itself
+secret-free.
+
+`GET /api/audit` is read-only, viewer+, tenant-scoped, with cursor pagination
+(uuid7 id doubles as cursor) and filters by category / event_type / actor /
+resource / time range. The audit log UI lives at `/settings/audit`.
+
+### Observability (`app/observability.py`)
+
+Sentry SDK is initialized only when `SENTRY_DSN` is set — unset = no init call,
+zero overhead. Both processes (api + worker) call `init_sentry(process=...)` so
+events are tagged with `process=api` or `process=worker` for filtering. Backend
+uses FastAPI / Starlette / SQLAlchemy integrations. Frontend uses
+`@sentry/nextjs` with the same DSN-guard pattern; AuthProvider syncs the user
+context on every login/logout.
+
+## IP address semantics in audit logs
+
+The `ip_address` field on audit_events is captured from the request's
+X-Forwarded-For header (leftmost entry) when present, otherwise from the direct
+client.host. This is "the IP the proxy reported" — it's a useful diagnostic
+signal, not a security guarantee. A client behind a hostile proxy could spoof
+XFF. In production, ensure your CDN/load-balancer overwrites XFF rather than
+appending to it, and treat the IP as best-effort attribution rather than
+authentication signal.
+
 Why a worker instead of BackgroundTasks: a `uvicorn` restart (deploy, OOM, ctrl-C) used to
 silently drop the in-flight coroutine. With Arq, the job stays in Redis until acknowledged;
 worker restart picks it back up. SIGKILL of the worker mid-scan is recovered by the janitor.

@@ -26,11 +26,27 @@ export function ScanDetailView({ scanId }: Props) {
 
   const actions = scan?.status === "complete" ? <ExportButton scanId={scanId} /> : null;
 
+  // Attribution: render "Manual · alice@example.com" / "Schedule" /
+  // "Manual" depending on what the scan-detail endpoint returned.
+  const attribution = scan
+    ? scan.triggered_by === "manual"
+      ? `Manual${scan.triggered_by_user_email ? ` · ${scan.triggered_by_user_email}` : ""}`
+      : scan.triggered_by === "schedule"
+        ? "Schedule"
+        : scan.triggered_by
+    : null;
+
   return (
     <AppShell>
       <PageHeader
         title={`Scan #${short}`}
-        breadcrumb="Scans"
+        breadcrumb={
+          attribution ? (
+            <span>
+              Scans <span className="text-muted-foreground">· {attribution}</span>
+            </span>
+          ) : "Scans"
+        }
         actions={actions}
       />
       <main className="flex-1">

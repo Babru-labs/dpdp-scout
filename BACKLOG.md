@@ -81,10 +81,15 @@ already logged at INFO level. Wait for a customer to ask.
 ## OPS-DEFER: soft-delete archival policy
 
 Soft-deleted scan_schedules and aws_connections accumulate without
-bound. Add a periodic archival job (move to *_archive tables or
-hard-delete after N months) before scaling beyond ~10 customers.
+bound. Audit_events also accumulate (append-only by design — no
+soft-delete). Add a periodic archival job (move to *_archive tables
+or hard-delete after N months) before scaling beyond ~10 customers.
+For audit_events specifically: estimate ~50k rows/month per active
+customer. After 12 months of beta growth this is manageable; beyond
+that, consider a 12-month rolling retention with compliance-export-
+on-delete to satisfy DPDP audit obligations.
 
-**First noted:** Prompt 5 (scheduled scans), 2026-05-05
+**First noted:** Prompt 5 (scheduled scans), 2026-05-05; expanded in Prompt 7 (audit logs), 2026-05-05
 **Severity:** LOW -- table bloat only at small customer counts
 **Blocking merge:** No
 
@@ -113,4 +118,46 @@ notifications.
 
 **First noted:** Prompt 6 (notifications), 2026-05-05
 **Severity:** LOW -- single-channel throughput limit only at burst
+**Blocking merge:** No
+
+---
+
+## TECH-DEFER: fastapi-users login.failed and logout audit events
+
+fastapi-users 15.x lacks on_after_login_failed and on_after_logout
+hooks. To capture these audit events we'd need either a custom
+login/logout endpoint shim or a Starlette middleware watching for
+the relevant routes. The success-side auth.login is the higher-value
+signal; add the failure side when security review or compliance
+review asks for it.
+
+**First noted:** Prompt 7 (audit logs), 2026-05-05
+**Severity:** LOW -- success-side login event captures the main signal
+**Blocking merge:** No
+
+---
+
+## TECH-DEFER: Sentry @sentry/nextjs instrumentation hook migration
+
+@sentry/nextjs >= 8 prefers instrumentation-client.ts over the
+legacy sentry.client.config.ts. We're using the legacy form because
+it works fine. When we touch next.config.js for unrelated reasons,
+also adopt the new instrumentation hook.
+
+**First noted:** Prompt 7 (audit logs), 2026-05-05
+**Severity:** LOW -- both forms are supported in current SDK
+**Blocking merge:** No
+
+---
+
+## TECH-DEFER: JSONSchema validation per audit event_type
+
+The audit_events.metadata JSONB column has no schema validation.
+Each event_type has an implicit shape documented in code. If the
+audit UI starts breaking because a hook site forgot a key, add
+JSONSchema validation indexed by event_type. Until then, the
+implicit contract is fine.
+
+**First noted:** Prompt 7 (audit logs), 2026-05-05
+**Severity:** LOW -- failures are local to the audit UI, easy to spot
 **Blocking merge:** No

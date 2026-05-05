@@ -35,8 +35,10 @@ from app.api.dependencies import (
     parse_uuid,
     require_role,
 )
+from app.audit.recorder import record_audit
 from app.db.session import get_db
-from app.models import AWSConnection, Finding, Gap, Scan
+from app.models import AWSConnection, Finding, Gap, Scan, User
+from app.models.audit_event import AuditCategory
 from app.models.membership import Membership, MembershipRole
 from app.reports.scan_report import generate_scan_pdf
 from app.schemas.scans import ScanCreateRequest, ScanResponse
@@ -159,9 +161,26 @@ async def start_scan(
         connection_id=connection_uid,
         status="running",
         started_at=datetime.utcnow(),
+        triggered_by="manual",
+        triggered_by_user_id=membership.user_id,
         errors=[],
     )
     db.add(scan)
+    await record_audit(
+        session=db,
+        org_id=membership.org_id,
+        actor_user_id=membership.user_id,
+        event_category=AuditCategory.SCAN,
+        event_type="scan.triggered",
+        resource_type="scan",
+        resource_id=scan_id,
+        metadata={
+            "connection_id": str(connection_uid),
+            "sample_size": payload.sample_size,
+            "triggered_by": "manual",
+        },
+        request=request,
+    )
     await db.commit()
 
     # Enqueue the scan in Arq. _job_id is an idempotency key — if the
@@ -192,16 +211,31 @@ async def get_scan(
     uid = parse_uuid(scan_id)
     scan = await _get_scan_for_org(uid, membership.org_id, db)
 
+    # Resolve the actor email for manual scans so the UI can show
+    # "Manual · alice@example.com" instead of just "Manual". Single
+    # extra query, NULL for schedule/api/legacy rows.
+    triggered_by_user_email: str | None = None
+    if scan.triggered_by_user_id is not None:
+        triggered_by_user_email = await db.scalar(
+            select(User.email).where(User.id == scan.triggered_by_user_id)
+        )
+
+    base = {
+        "triggered_by": scan.triggered_by,
+        "triggered_by_user_email": triggered_by_user_email,
+    }
+
     if scan.status == "running":
-        return {"scan_id": scan_id, "status": "running"}
+        return {"scan_id": scan_id, "status": "running", **base}
     if scan.status == "failed":
         return {
             "scan_id": scan_id,
             "status": "failed",
             "error_message": scan.error_message,
             "errors": scan.errors,
+            **base,
         }
-    return _serialize_scan(scan)
+    return {**_serialize_scan(scan), **base}
 
 
 @router.get("/{scan_id}/pdf")
