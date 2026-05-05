@@ -29,18 +29,13 @@ def _redis_settings() -> RedisSettings:
 
 
 async def startup(ctx: dict) -> None:
-    """Worker startup hook.
-
-    Initializes Sentry (no-op when SENTRY_DSN unset) so worker errors
-    surface in the same project as the API errors, tagged with
-    `process=worker` for filtering.
+    """Worker startup hook. Currently a no-op.
 
     Future optimization candidate: build a single PIIClassifier per
     worker and stash it in ctx so each scan doesn't re-load spaCy
     (~1.5s per scan today). Revisit when scan volume warrants it.
     """
-    from app.observability import init_sentry
-    init_sentry(process="worker")
+    pass
 
 
 async def shutdown(ctx: dict) -> None:

@@ -179,24 +179,17 @@ secret-free.
 (uuid7 id doubles as cursor) and filters by category / event_type / actor /
 resource / time range. The audit log UI lives at `/settings/audit`.
 
-### Observability (`app/observability.py`)
+**IP address semantics.** The `ip_address` field on audit_events is captured
+from the request's X-Forwarded-For header (leftmost entry) when present,
+otherwise from the direct client.host. This is "the IP the proxy reported" —
+it's a useful diagnostic signal, not a security guarantee. A client behind a
+hostile proxy could spoof XFF. In production, ensure your CDN/load-balancer
+overwrites XFF rather than appending to it, and treat the IP as best-effort
+attribution rather than authentication signal.
 
-Sentry SDK is initialized only when `SENTRY_DSN` is set — unset = no init call,
-zero overhead. Both processes (api + worker) call `init_sentry(process=...)` so
-events are tagged with `process=api` or `process=worker` for filtering. Backend
-uses FastAPI / Starlette / SQLAlchemy integrations. Frontend uses
-`@sentry/nextjs` with the same DSN-guard pattern; AuthProvider syncs the user
-context on every login/logout.
-
-## IP address semantics in audit logs
-
-The `ip_address` field on audit_events is captured from the request's
-X-Forwarded-For header (leftmost entry) when present, otherwise from the direct
-client.host. This is "the IP the proxy reported" — it's a useful diagnostic
-signal, not a security guarantee. A client behind a hostile proxy could spoof
-XFF. In production, ensure your CDN/load-balancer overwrites XFF rather than
-appending to it, and treat the IP as best-effort attribution rather than
-authentication signal.
+Error-tracking integration (Sentry/Honeybadger/etc.) is intentionally not
+wired up at this stage — see BACKLOG `OBSERVABILITY-DEFER` for the planned
+shape when deployment lands.
 
 Why a worker instead of BackgroundTasks: a `uvicorn` restart (deploy, OOM, ctrl-C) used to
 silently drop the in-flight coroutine. With Arq, the job stays in Redis until acknowledged;

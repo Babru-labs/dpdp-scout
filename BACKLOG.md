@@ -137,15 +137,17 @@ review asks for it.
 
 ---
 
-## TECH-DEFER: Sentry @sentry/nextjs instrumentation hook migration
+## OBSERVABILITY-DEFER: error tracking
 
-@sentry/nextjs >= 8 prefers instrumentation-client.ts over the
-legacy sentry.client.config.ts. We're using the legacy form because
-it works fine. When we touch next.config.js for unrelated reasons,
-also adopt the new instrumentation hook.
+Removed Sentry pre-deployment to avoid configuration overhead
+without production traffic. When deploying, add error tracking —
+Sentry, Honeybadger, Bugsnag, or self-hosted GlitchTip are all
+viable. The previous integration shape (DSN-guarded init,
+org_id/user_id tags via middleware, separate process tags for
+api vs worker) was correct; reuse the pattern.
 
-**First noted:** Prompt 7 (audit logs), 2026-05-05
-**Severity:** LOW -- both forms are supported in current SDK
+**First noted:** Prompt 7 added Sentry in PR #14; removed in chore/remove-sentry, 2026-05-05
+**Severity:** LOW -- not needed pre-deployment; reintroduce when staging exists
 **Blocking merge:** No
 
 ---

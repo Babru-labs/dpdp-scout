@@ -82,22 +82,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     refetch();
   }, [refetch]);
 
-  // Sync Sentry user context. setUser({}) clears it. Wrapped in
-  // dynamic import so SSR / build-time evaluation doesn't load the
-  // SDK; runtime client-only.
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    import("@sentry/nextjs").then((Sentry) => {
-      if (user) {
-        Sentry.setUser({ id: user.id, email: user.email });
-      } else {
-        Sentry.setUser(null);
-      }
-    }).catch(() => {
-      // SDK might not be initialized (dev without DSN); ignore.
-    });
-  }, [user]);
-
   return (
     <AuthContext.Provider
       value={{

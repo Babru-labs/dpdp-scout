@@ -198,39 +198,6 @@ class Settings(BaseSettings):
     )
 
     # ------------------------------------------------------------------
-    # Observability — Sentry
-    # ------------------------------------------------------------------
-    sentry_dsn: Optional[str] = Field(
-        default=None,
-        description=(
-            "Sentry DSN. Unset = SDK runs in disabled mode (no init "
-            "call, zero overhead). Set in prod/staging via env."
-        ),
-    )
-    sentry_environment: str = Field(
-        default="dev",
-        description=(
-            "Sentry environment tag. Override to 'production' or "
-            "'staging' via SENTRY_ENVIRONMENT in deployment."
-        ),
-    )
-    sentry_traces_sample_rate: float = Field(
-        default=0.1, ge=0.0, le=1.0,
-        description=(
-            "Performance trace sample rate (0.0–1.0). 0.1 = 10% of "
-            "requests carry trace data. Free tier has caps; tune if "
-            "you hit them."
-        ),
-    )
-    sentry_release: Optional[str] = Field(
-        default=None,
-        description=(
-            "Release identifier (git sha or version tag). Set in CI/CD "
-            "via env so error volumes can be diffed across deploys."
-        ),
-    )
-
-    # ------------------------------------------------------------------
     # Logging
     # ------------------------------------------------------------------
     log_level: str = Field(default="INFO")
