@@ -7,6 +7,7 @@ from app.models.gap import Gap
 from app.models.membership import Membership, MembershipRole
 from app.models.organization import Organization
 from app.models.scan import Scan
+from app.models.scan_schedule import ScanSchedule, ScheduleCadence
 from app.models.user import User
 
 __all__ = [
@@ -14,6 +15,8 @@ __all__ = [
     "Organization",
     "AWSConnection",
     "Scan",
+    "ScanSchedule",
+    "ScheduleCadence",
     "ScannedDataStore",
     "Finding",
     "Gap",

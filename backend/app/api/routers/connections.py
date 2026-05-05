@@ -37,7 +37,7 @@ from app.api.dependencies import (
 )
 from app.config import settings
 from app.db.session import get_db
-from app.models import AWSConnection, Finding, Gap, Scan
+from app.models import AWSConnection, Finding, Gap, Scan, ScanSchedule
 from app.models.membership import Membership, MembershipRole
 from app.schemas.connections import (
     ConnectionCreateRequest,
@@ -160,6 +160,24 @@ def _connection_status(c: AWSConnection) -> str:
     return "failed"
 
 
+def _serialize_schedule(s: ScanSchedule) -> dict:
+    """Match ScheduleResponse shape so the frontend uses one type."""
+    return {
+        "id": str(s.id),
+        "connection_id": str(s.connection_id),
+        "cadence": s.cadence,
+        "hour_utc": s.hour_utc,
+        "day_of_week": s.day_of_week,
+        "day_of_month": s.day_of_month,
+        "sample_size": s.sample_size,
+        "paused": s.paused,
+        "last_run_at": s.last_run_at.isoformat() if s.last_run_at else None,
+        "next_run_at": s.next_run_at.isoformat(),
+        "created_at": s.created_at.isoformat() if s.created_at else None,
+        "updated_at": s.updated_at.isoformat() if s.updated_at else None,
+    }
+
+
 async def _get_connection_for_org(
     connection_id: uuid.UUID,
     org_id: uuid.UUID,
@@ -215,9 +233,29 @@ async def list_connections(
     membership: Annotated[Membership, Depends(current_membership)],
 ):
     """List connections for the current org. Viewer+ — every authenticated
-    user with an active membership in the org can read."""
-    rows = await db.scalars(
-        select(AWSConnection)
+    user with an active membership in the org can read.
+
+    Includes a compact `schedule_summary` (cadence + paused flag) so the
+    list view can show a "🕐 Daily" / "🕐 Paused" indicator without an
+    extra round-trip per connection.
+    """
+    # LEFT OUTER JOIN to ScanSchedule so connections without a schedule
+    # still appear. Filter on ScanSchedule.deleted_at IS NULL inside the
+    # join condition (NOT in WHERE) so the join doesn't drop unscheduled
+    # connections.
+    #
+    # NOTE: This LEFT JOIN assumes one schedule per connection (enforced
+    # by the partial unique index uq_scan_schedules_connection). If
+    # multi-schedule per connection lands in the future, this join will
+    # Cartesian-product the response. Refactor to a subquery with
+    # array_agg or a JSON aggregate at that point.
+    result = await db.execute(
+        select(AWSConnection, ScanSchedule)
+        .outerjoin(
+            ScanSchedule,
+            (ScanSchedule.connection_id == AWSConnection.id)
+            & ScanSchedule.deleted_at.is_(None),
+        )
         .where(AWSConnection.org_id == membership.org_id)
         .where(AWSConnection.not_deleted())
         .order_by(AWSConnection.created_at.desc())
@@ -232,8 +270,11 @@ async def list_connections(
             "verified_at": c.verified_at.isoformat() if c.verified_at else None,
             "last_scanned_at": c.last_scanned_at.isoformat() if c.last_scanned_at else None,
             "launch_stack_url": _launch_stack_url(c),
+            "schedule_summary": (
+                {"cadence": s.cadence, "paused": s.paused} if s else None
+            ),
         }
-        for c in rows
+        for c, s in result.all()
     ]
 
 
@@ -281,6 +322,14 @@ async def get_connection(
         }
         for s, fc, gc in result.all()
     ]
+    # Pull the live (non-deleted) schedule, if any. Separate query rather
+    # than the relationship to keep the JSON-shape build self-contained.
+    schedule = await db.scalar(
+        select(ScanSchedule)
+        .where(ScanSchedule.connection_id == uid)
+        .where(ScanSchedule.not_deleted())
+    )
+
     return {
         "connection_id": str(connection.id),
         "name": connection.name,
@@ -293,6 +342,7 @@ async def get_connection(
         "created_at": connection.created_at.isoformat() if connection.created_at else None,
         "launch_stack_url": _launch_stack_url(connection),
         "scans": scans,
+        "schedule": _serialize_schedule(schedule) if schedule else None,
     }
 
 

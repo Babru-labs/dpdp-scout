@@ -17,6 +17,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { ConnectWizard, type ResumeData } from "./ConnectWizard/index";
+import { ScheduleSection } from "./ScheduleSection";
 import { api, type ConnectionDetail, type ConnectionScanItem } from "@/lib/api";
 
 // ---------------------------------------------------------------------------
@@ -507,6 +508,13 @@ export function ConnectionDetailView({ connectionId }: { connectionId: string })
               </InfoRow>
             </div>
           </div>
+
+          {/* ── Scheduled scans ─────────────────────────────────────── */}
+          <ScheduleSection
+            connectionId={conn.connection_id}
+            schedule={conn.schedule}
+            disabled={conn.status !== "verified"}
+          />
 
           {/* ── Scan history ───────────────────────────────────────── */}
           <div>

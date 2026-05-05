@@ -122,6 +122,17 @@ locally; in production this is two Procfile entries / two ECS services. The flow
    and flips them to `failed` with `error_message='Scan timed out — no heartbeat for over Ns…'`.
    This is the only mechanism that recovers from a SIGKILL'd worker — the BackgroundTasks
    version had no recovery; scans just sat in `running` forever.
+5. The **scheduler cron** (`enqueue_due_scans`, runs every minute) selects rows from
+   `scan_schedules` where `paused=false AND deleted_at IS NULL AND next_run_at <= now`
+   AND the parent connection is verified, creates a `Scan` row with
+   `triggered_by='schedule'`, enqueues `run_scan_job`, and advances `next_run_at` strictly
+   past `now` (no missed-run backfill). One schedule per connection; partial unique index
+   enforces it. See `app/tasks/scheduler.py` and `app/services/schedule_advance.py`.
+
+The `scans.triggered_by` column records which path created each scan: `'manual'` (user
+clicked Run Scan), `'schedule'` (scheduler cron fire), or `'api'` (reserved for external
+triggers — webhooks, CLI). Existing rows backfilled to `'manual'` via the column default
+in migration 0007.
 
 Why a worker instead of BackgroundTasks: a `uvicorn` restart (deploy, OOM, ctrl-C) used to
 silently drop the in-flight coroutine. With Arq, the job stays in Redis until acknowledged;

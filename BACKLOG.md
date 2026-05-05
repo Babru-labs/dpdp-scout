@@ -62,3 +62,28 @@ becomes a hard error in Python 3.14.
 **First noted:** Prompt 4 (job queue + scan resilience), 2026-05-05
 **Severity:** LOW -- DeprecationWarning noise only
 **Blocking merge:** No
+
+---
+
+## UX-DEFER: surface "scheduled run skipped due to in-flight manual scan"
+
+When the scheduler advances next_run_at without enqueueing because
+a scan was already running for the connection, surface this in the
+UI so customers understand why a tick was missed. Cheap to add —
+already logged at INFO level. Wait for a customer to ask.
+
+**First noted:** Prompt 5 (scheduled scans), 2026-05-05
+**Severity:** LOW -- diagnostic UX, no functional impact
+**Blocking merge:** No
+
+---
+
+## OPS-DEFER: soft-delete archival policy
+
+Soft-deleted scan_schedules and aws_connections accumulate without
+bound. Add a periodic archival job (move to *_archive tables or
+hard-delete after N months) before scaling beyond ~10 customers.
+
+**First noted:** Prompt 5 (scheduled scans), 2026-05-05
+**Severity:** LOW -- table bloat only at small customer counts
+**Blocking merge:** No

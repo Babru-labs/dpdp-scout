@@ -21,6 +21,7 @@ from arq.connections import RedisSettings
 from app.config import settings
 from app.tasks.janitor import mark_stuck_scans_failed
 from app.tasks.scan import run_scan_job
+from app.tasks.scheduler import enqueue_due_scans
 
 
 def _redis_settings() -> RedisSettings:
@@ -47,11 +48,12 @@ class WorkerSettings:
 
     functions = [run_scan_job]
     cron_jobs = [
-        # Run the janitor at the top of every minute (second=0).
-        # We document `janitor_interval_seconds` as configurable but
-        # arq cron is minute-grained; the timeout default (10 min) is
-        # 10x the cron cadence, so this is comfortably fast enough.
+        # Janitor — every minute at :00. Catches scans whose worker
+        # died (no heartbeat for scan_timeout_seconds, default 10 min).
         cron(mark_stuck_scans_failed, second={0}),
+        # Scheduler — every minute at :00. Selects schedules whose
+        # next_run_at has passed and enqueues a scan for each.
+        cron(enqueue_due_scans, second={0}),
     ]
     redis_settings = _redis_settings()
     on_startup = startup
