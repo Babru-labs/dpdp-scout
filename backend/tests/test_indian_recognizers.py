@@ -13,22 +13,20 @@ The `analyzer_engine` fixture lives in conftest.py.
 """
 import pytest
 
-from app.classifiers.validators import (
-    generate_valid_aadhaar,
-    generate_valid_gstin,
-    gstin_check_digit,
-    verhoeff_check_digit,
-)
+from app.classifiers.validators import gstin_check_digit, verhoeff_check_digit
 
 
 # ---------------------------------------------------------------------------
 # Synthetic, checksum-valid test identifiers
 # ---------------------------------------------------------------------------
-# Thin local aliases — the generators live in validators.py so production
-# code (e.g., e2e_seed.py) can synthesize valid fixtures without depending
-# on the test package.
-_aadhaar = generate_valid_aadhaar
-_gstin = generate_valid_gstin
+def _aadhaar(prefix11: str) -> str:
+    """Synthesize a Verhoeff-valid 12-digit Aadhaar from an 11-digit prefix."""
+    return prefix11 + str(verhoeff_check_digit(prefix11))
+
+
+def _gstin(prefix14: str) -> str:
+    """Synthesize a checksum-valid 15-char GSTIN from a 14-char prefix."""
+    return prefix14 + gstin_check_digit(prefix14)
 
 
 # Pre-computed at import; cheap (pure Python).

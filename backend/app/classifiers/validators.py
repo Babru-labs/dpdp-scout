@@ -23,8 +23,6 @@ import re
 __all__ = [
     "verhoeff_check",
     "verhoeff_check_digit",
-    "generate_valid_aadhaar",
-    "generate_valid_gstin",
     "luhn_check",
     "mod97_check",
     "gstin_check",
@@ -93,25 +91,6 @@ def verhoeff_check_digit(prefix: str) -> int:
     for i, ch in enumerate(reversed(cleaned)):
         c = _V_D[c][_V_P[(i + 1) % 8][int(ch)]]
     return _V_INV[c]
-
-
-def generate_valid_aadhaar(prefix11: str) -> str:
-    """Synthesize a Verhoeff-valid 12-digit Aadhaar from an 11-digit prefix.
-
-    The Aadhaar recognizer requires:
-      - 12 digits total
-      - first digit in [2-9] (UIDAI never issues Aadhaars starting with 0/1)
-      - Verhoeff check digit at position 12
-
-    Used by the test suite and by e2e_seed.py to generate fixture data that
-    the recognizer will actually accept. Raises ValueError on bad prefix.
-    """
-    cleaned = _SEPARATORS_RE.sub("", prefix11)
-    if len(cleaned) != 11 or not cleaned.isdigit():
-        raise ValueError("generate_valid_aadhaar requires 11 digits")
-    if cleaned[0] in ("0", "1"):
-        raise ValueError("Aadhaar first digit must be in 2-9")
-    return cleaned + str(verhoeff_check_digit(cleaned))
 
 
 # ---------------------------------------------------------------------------
@@ -204,18 +183,6 @@ def gstin_check_digit(prefix14: str) -> str:
         total += (product // 36) + (product % 36)
         factor = 2 if factor == 1 else 1
     return _b36_char((36 - total % 36) % 36)
-
-
-def generate_valid_gstin(prefix14: str) -> str:
-    """Synthesize a checksum-valid 15-char GSTIN from a 14-char prefix.
-
-    Used by the test suite and by e2e_seed.py to generate fixture data the
-    GSTIN recognizer will accept. Raises ValueError on bad prefix.
-    """
-    cleaned = _SEPARATORS_RE.sub("", prefix14).upper()
-    if len(cleaned) != 14 or not cleaned.isalnum():
-        raise ValueError("generate_valid_gstin requires 14 alphanumeric chars")
-    return cleaned + gstin_check_digit(cleaned)
 
 
 def gstin_check(gstin: str) -> bool:
