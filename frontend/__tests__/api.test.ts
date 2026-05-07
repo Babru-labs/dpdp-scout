@@ -1,5 +1,5 @@
 import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
-import { api, API_BASE } from "@/lib/api";
+import { api, ApiError, API_BASE, fetchBinary, setActiveOrgId } from "@/lib/api";
 
 function mockFetch(body: unknown, status = 200) {
   return vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
@@ -79,5 +79,74 @@ describe("api.scans", () => {
   it("throws on non-ok response", async () => {
     mockFetch({ detail: "Not found" }, 404);
     await expect(api.scans.get("bad-id")).rejects.toThrow("404");
+  });
+});
+
+
+describe("fetchBinary", () => {
+  // Reset org-id between tests so X-Org-Id state doesn't leak across cases.
+  afterEach(() => setActiveOrgId(null));
+
+  function mockBinaryResponse(body: BodyInit, status = 200, headers: HeadersInit = {}) {
+    return vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(body, { status, headers }),
+    );
+  }
+
+  it("returns the raw Response on success", async () => {
+    mockBinaryResponse(new Blob(["%PDF-1.4"], { type: "application/pdf" }), 200, {
+      "Content-Type": "application/pdf",
+    });
+    const res = await fetchBinary("/api/scans/abc/pdf");
+    expect(res.ok).toBe(true);
+    const blob = await res.blob();
+    expect(blob.type).toBe("application/pdf");
+  });
+
+  it("includes credentials: 'include' so the auth cookie travels", async () => {
+    const spy = mockBinaryResponse(new Blob([""]), 200);
+    await fetchBinary("/api/scans/abc/pdf");
+    expect(spy).toHaveBeenCalledWith(
+      `${API_BASE}/api/scans/abc/pdf`,
+      expect.objectContaining({ credentials: "include" }),
+    );
+  });
+
+  it("includes X-Org-Id header when an active org is set", async () => {
+    setActiveOrgId("org-123");
+    const spy = mockBinaryResponse(new Blob([""]), 200);
+    await fetchBinary("/api/scans/abc/pdf");
+    const init = spy.mock.calls[0][1] as RequestInit;
+    const headers = new Headers(init.headers);
+    expect(headers.get("X-Org-Id")).toBe("org-123");
+  });
+
+  it("omits X-Org-Id when no active org is set", async () => {
+    setActiveOrgId(null);
+    const spy = mockBinaryResponse(new Blob([""]), 200);
+    await fetchBinary("/api/scans/abc/pdf");
+    const init = spy.mock.calls[0][1] as RequestInit;
+    const headers = new Headers(init.headers);
+    expect(headers.has("X-Org-Id")).toBe(false);
+  });
+
+  it("throws ApiError(401, body) when backend rejects the request", async () => {
+    mockBinaryResponse('{"detail":"Unauthorized"}', 401, {
+      "Content-Type": "application/json",
+    });
+    let caught: unknown;
+    try {
+      await fetchBinary("/api/scans/abc/pdf");
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(ApiError);
+    expect((caught as ApiError).status).toBe(401);
+    expect((caught as ApiError).body).toBe('{"detail":"Unauthorized"}');
+  });
+
+  it("throws ApiError on 5xx as well", async () => {
+    mockBinaryResponse("PDF generation failed", 503);
+    await expect(fetchBinary("/api/scans/abc/pdf")).rejects.toBeInstanceOf(ApiError);
   });
 });
