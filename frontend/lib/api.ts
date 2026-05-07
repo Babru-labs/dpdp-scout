@@ -73,6 +73,38 @@ async function formRequestNoBodyJSON(
   }
 }
 
+/**
+ * Authenticated fetch for non-JSON responses (binary downloads, streams).
+ *
+ * Mirrors `request()`'s auth setup — `credentials: "include"` so the cookie
+ * goes cross-origin, plus the X-Org-Id header — but returns the raw
+ * `Response` so the caller can `.blob()`, `.arrayBuffer()`, or stream as
+ * needed. Throws `ApiError` on non-2xx responses, same as `request()`.
+ *
+ * Use for endpoints that return application/pdf, text/csv, etc. PR #18
+ * regression: ExportButton.tsx originally called `fetch()` directly with
+ * no options object, dropping the auth cookie and silently 401'ing.
+ */
+export async function fetchBinary(
+  path: string,
+  init?: RequestInit,
+): Promise<Response> {
+  const headers = new Headers(init?.headers);
+  if (_activeOrgId) headers.set("X-Org-Id", _activeOrgId);
+
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    credentials: "include",
+    headers,
+  });
+
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new ApiError(res.status, body);
+  }
+  return res;
+}
+
 // fastapi-users' login endpoint is form-encoded (OAuth2-password convention).
 // Request helper above is JSON-only, so login uses fetch() directly.
 async function formRequest(path: string, body: Record<string, string>): Promise<void> {
