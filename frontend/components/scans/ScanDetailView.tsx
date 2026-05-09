@@ -8,21 +8,30 @@ import { ScoreCard } from "./ScoreCard";
 import { GapsSection } from "./GapsSection";
 import { FindingsTable } from "./FindingsTable";
 import { ExportButton } from "./ExportButton";
-import { api, type ScanComplete } from "@/lib/api";
+import { ApiError, api, type ScanComplete } from "@/lib/api";
+import { WrongWorkspace } from "@/components/shared/WrongWorkspace";
 
 type Props = { scanId: string };
 
 export function ScanDetailView({ scanId }: Props) {
   const short = scanId.slice(0, 8);
 
-  const { data: scan, isLoading, isError } = useQuery({
+  const { data: scan, isLoading, isError, error } = useQuery({
     queryKey: ["scan", scanId],
     queryFn: () => api.scans.get(scanId),
+    retry: (failureCount, err) => {
+      // Don't retry 404s — render WrongWorkspace immediately so the
+      // user can switch to the org that holds the scan (if any).
+      if (err instanceof ApiError && err.status === 404) return false;
+      return failureCount < 3;
+    },
     refetchInterval: (query) => {
       const data = query.state.data;
       return data?.status === "running" ? 2000 : false;
     },
   });
+
+  const is404 = isError && error instanceof ApiError && error.status === 404;
 
   const actions = scan?.status === "complete" ? <ExportButton scanId={scanId} /> : null;
 
@@ -52,7 +61,8 @@ export function ScanDetailView({ scanId }: Props) {
       <main className="flex-1">
         <div className="mx-auto max-w-5xl space-y-8 px-8 py-8">
           {isLoading && <ScanDetailSkeleton />}
-          {isError && (
+          {is404 && <WrongWorkspace resourceType="scan" resourceId={scanId} />}
+          {isError && !is404 && (
             <div className="flex flex-col items-center gap-3 py-16 text-center">
               <AlertTriangle className="h-8 w-8 text-severity-high" />
               <p className="text-sm font-semibold text-foreground">Failed to load scan</p>

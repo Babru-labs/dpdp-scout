@@ -64,9 +64,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (typeof window !== "undefined") {
       window.localStorage.setItem(ACTIVE_ORG_KEY, orgId);
     }
-    // Force a hard refresh so React Query and any in-flight requests see the
-    // new org. Cheap UX cost for the rare multi-org switch.
-    if (typeof window !== "undefined") window.location.reload();
+    // Navigate to the new workspace's home rather than reloading the
+    // current URL: if the user is on /connections/{id} belonging to org
+    // A and switches to org B, reloading the same URL would 404 (and
+    // then WrongWorkspace would offer to switch back to A — a loop).
+    // /scans is the safe landing page in any workspace context.
+    if (typeof window !== "undefined") window.location.href = "/scans";
   }, []);
 
   const logout = useCallback(async () => {

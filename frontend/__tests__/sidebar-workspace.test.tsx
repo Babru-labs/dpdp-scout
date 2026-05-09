@@ -39,17 +39,19 @@ describe("Sidebar workspace block", () => {
       user: baseUser,
       memberships: [{ org_id: "o1", org_name: "Acme Corp", role: "admin" }],
       activeOrgId: "o1",
+      currentRole: "admin",
       setActiveOrg: mockSetActiveOrg,
       logout: vi.fn(),
     });
     render(<Sidebar />);
     expect(screen.getByText("Acme Corp")).toBeInTheDocument();
     expect(screen.getByText("admin")).toBeInTheDocument();
-    // No switcher dropdown
-    expect(screen.queryByLabelText("Active workspace")).toBeNull();
+    // Single-membership: button is disabled (context-only, no switcher)
+    const btn = screen.getByLabelText("Active workspace");
+    expect(btn).toBeDisabled();
   });
 
-  it("renders a workspace switcher dropdown when user has multiple memberships", () => {
+  it("multi-membership: clicking the workspace button opens the switcher dropdown", () => {
     useAuth.mockReturnValue({
       user: baseUser,
       memberships: [
@@ -57,16 +59,23 @@ describe("Sidebar workspace block", () => {
         { org_id: "o2", org_name: "Org Beta", role: "viewer" },
       ],
       activeOrgId: "o1",
+      currentRole: "admin",
       setActiveOrg: mockSetActiveOrg,
       logout: vi.fn(),
     });
     render(<Sidebar />);
-    const select = screen.getByLabelText("Active workspace") as HTMLSelectElement;
-    expect(select.value).toBe("o1");
-    expect(screen.getByText("Org Alpha (admin)")).toBeInTheDocument();
-    expect(screen.getByText("Org Beta (viewer)")).toBeInTheDocument();
+    const trigger = screen.getByLabelText("Switch workspace");
+    expect(trigger).not.toBeDisabled();
+    fireEvent.click(trigger);
 
-    fireEvent.change(select, { target: { value: "o2" } });
+    // Dropdown opens with both memberships listed
+    const list = screen.getByRole("listbox", { name: /switch workspace/i });
+    expect(list).toBeInTheDocument();
+    expect(screen.getAllByText("Org Alpha").length).toBeGreaterThan(0);
+    expect(screen.getByText("Org Beta")).toBeInTheDocument();
+
+    // Click Beta → setActiveOrg called with o2
+    fireEvent.click(screen.getByText("Org Beta"));
     expect(mockSetActiveOrg).toHaveBeenCalledWith("o2");
   });
 
@@ -75,12 +84,13 @@ describe("Sidebar workspace block", () => {
       user: baseUser,
       memberships: [],
       activeOrgId: null,
+      currentRole: null,
       setActiveOrg: mockSetActiveOrg,
       logout: vi.fn(),
     });
     render(<Sidebar />);
     expect(
-      screen.getByText(/haven't been added to any workspace yet/i)
+      screen.getByText(/haven.t been added to any workspace yet/i)
     ).toBeInTheDocument();
   });
 });

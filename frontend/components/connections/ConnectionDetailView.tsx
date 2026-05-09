@@ -16,6 +16,8 @@ import { cn } from "@/lib/utils";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState } from "@/components/shared/EmptyState";
+import { WrongWorkspace } from "@/components/shared/WrongWorkspace";
+import { ApiError } from "@/lib/api";
 import { ConnectWizard, type ResumeData } from "./ConnectWizard/index";
 import { ScheduleSection } from "./ScheduleSection";
 import { api, type ConnectionDetail, type ConnectionScanItem } from "@/lib/api";
@@ -275,9 +277,10 @@ export function ConnectionDetailView({ connectionId }: { connectionId: string })
   const [isDeleting, setIsDeleting] = useState(false);
   const [overflowOpen, setOverflowOpen] = useState(false);
 
-  const { data: conn, isLoading, isError } = useQuery({
+  const { data: conn, isLoading, isError, error } = useQuery({
     queryKey: ["connection", connectionId],
     queryFn: () => api.connections.get(connectionId),
+    retry: false,  // 404s shouldn't retry — render WrongWorkspace immediately
   });
 
   function closeWizard() {
@@ -347,7 +350,27 @@ export function ConnectionDetailView({ connectionId }: { connectionId: string })
     );
   }
 
-  // ── Error state ────────────────────────────────────────────────────────
+  // ── 404: render the smart cross-org switcher (offers "Switch to {org}"
+  //        if the user has access to this connection in another workspace).
+  if (isError && error instanceof ApiError && error.status === 404) {
+    return (
+      <AppShell>
+        <PageHeader
+          title="Connection"
+          breadcrumb={
+            <Link href="/connections" className="hover:text-foreground transition-colors">
+              Connections
+            </Link>
+          }
+        />
+        <main className="flex-1">
+          <WrongWorkspace resourceType="connection" resourceId={connectionId} />
+        </main>
+      </AppShell>
+    );
+  }
+
+  // ── Other error / no data ──────────────────────────────────────────────
   if (isError || !conn) {
     return (
       <AppShell>
@@ -363,8 +386,8 @@ export function ConnectionDetailView({ connectionId }: { connectionId: string })
           <div className="mx-auto max-w-5xl px-8 py-8">
             <EmptyState
               icon={Link2}
-              title="Connection not found"
-              description="This connection may have been deleted or the ID is invalid."
+              title="Couldn't load connection"
+              description="Something went wrong fetching this connection. Try refreshing the page."
               action={
                 <Link
                   href="/connections"
