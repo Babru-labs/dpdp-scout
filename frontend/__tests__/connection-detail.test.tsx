@@ -9,23 +9,35 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/connections/test-id",
 }));
 
-vi.mock("@/lib/api", () => ({
-  API_BASE: "http://localhost:8000",
-  api: {
-    scans: { list: vi.fn(), get: vi.fn(), start: vi.fn() },
-    connections: {
-      list: vi.fn(),
-      get: vi.fn(),
-      create: vi.fn(),
-      verify: vi.fn(),
-      delete: vi.fn(),
-      cloudformationUrl: (id: string) => `http://localhost:8000/api/connections/${id}/cloudformation`,
+// Use the real ApiError class so the 404 detection branch in
+// ConnectionDetailView can do `error instanceof ApiError`.
+vi.mock("@/lib/api", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
+  return {
+    API_BASE: "http://localhost:8000",
+    ApiError: actual.ApiError,
+    api: {
+      scans: { list: vi.fn(), get: vi.fn(), start: vi.fn() },
+      connections: {
+        list: vi.fn(),
+        get: vi.fn(),
+        create: vi.fn(),
+        verify: vi.fn(),
+        delete: vi.fn(),
+        cloudformationUrl: (id: string) => `http://localhost:8000/api/connections/${id}/cloudformation`,
+      },
+      users: { checkResourceAccess: vi.fn() },
+      health: vi.fn(),
     },
-    health: vi.fn(),
-  },
+  };
+});
+
+const { useAuthMock } = vi.hoisted(() => ({ useAuthMock: vi.fn() }));
+vi.mock("@/components/auth/AuthProvider", () => ({
+  useAuth: () => useAuthMock(),
 }));
 
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { useRouter } from "next/navigation";
 
 const mockPush = vi.fn();
@@ -36,6 +48,16 @@ beforeEach(() => {
   vi.mocked(api.connections.get).mockResolvedValue(DEMO_CONNECTION_DETAIL);
   vi.mocked(api.connections.delete).mockResolvedValue(undefined);
   vi.mocked(api.scans.start).mockResolvedValue({ scan_id: "new-scan-id", status: "running", message: "ok" });
+  // PageHeader's WorkspaceBadge needs an auth context. Default to a
+  // single-membership user so it renders without dropdown noise.
+  useAuthMock.mockReturnValue({
+    user: { id: "u", email: "u@example.com", name: null, is_active: true, is_superuser: false, is_verified: true },
+    memberships: [{ org_id: "active-org", org_name: "Active Org", role: "admin" as const }],
+    activeOrgId: "active-org",
+    currentRole: "admin",
+    isLoading: false, isAuthenticated: true,
+    setActiveOrg: vi.fn(), refetch: vi.fn(), logout: vi.fn(),
+  });
 });
 
 const TEST_ID = DEMO_CONNECTION_DETAIL.connection_id;
@@ -122,9 +144,28 @@ describe("ConnectionDetailView", () => {
     expect(await screen.findByText("Paste the Role ARN from your CloudFormation stack outputs")).toBeInTheDocument();
   });
 
-  it("shows error state when connection not found", async () => {
-    vi.mocked(api.connections.get).mockRejectedValueOnce(new Error("404 Not Found"));
+  it("404 → renders WrongWorkspace (smart cross-org check), not the generic error", async () => {
+    vi.mocked(api.connections.get).mockRejectedValueOnce(new ApiError(404, '{"detail":"Not found"}'));
+    vi.mocked(api.users.checkResourceAccess).mockResolvedValue({
+      accessible: false, org_id: null, org_name: null, role: null,
+    });
     render(<ConnectionDetailView connectionId="bad-id" />, { wrapper: createWrapper() });
-    expect(await screen.findByText("Connection not found")).toBeInTheDocument();
+    // WrongWorkspace's "Not found" copy mentions the resource type
+    expect(await screen.findByText(/connection.*doesn.*t exist/i)).toBeInTheDocument();
+  });
+
+  it("404 + resource exists in another org → WrongWorkspace offers a switch button", async () => {
+    vi.mocked(api.connections.get).mockRejectedValueOnce(new ApiError(404, '{"detail":"Not found"}'));
+    vi.mocked(api.users.checkResourceAccess).mockResolvedValue({
+      accessible: true, org_id: "other-org", org_name: "Other Workspace", role: "admin",
+    });
+    render(<ConnectionDetailView connectionId="bad-id" />, { wrapper: createWrapper() });
+    expect(await screen.findByRole("button", { name: /switch to other workspace/i })).toBeInTheDocument();
+  });
+
+  it("non-404 errors fall through to the generic 'couldn't load' message", async () => {
+    vi.mocked(api.connections.get).mockRejectedValueOnce(new ApiError(500, "boom"));
+    render(<ConnectionDetailView connectionId="bad-id" />, { wrapper: createWrapper() });
+    expect(await screen.findByText(/couldn.*t load connection/i)).toBeInTheDocument();
   });
 });

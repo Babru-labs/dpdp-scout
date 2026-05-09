@@ -404,6 +404,24 @@ export type NotificationChannel = {
 };
 
 // ---------------------------------------------------------------------------
+// Resource access — used by the smart cross-org 404 flow
+// ---------------------------------------------------------------------------
+
+export type ResourceType =
+  | "connection"
+  | "scan"
+  | "schedule"
+  | "channel"
+  | "invite";
+
+export type ResourceAccessCheck = {
+  accessible: boolean;
+  org_id: string | null;
+  org_name: string | null;
+  role: MembershipRole | null;
+};
+
+// ---------------------------------------------------------------------------
 // API functions
 // ---------------------------------------------------------------------------
 
@@ -481,6 +499,22 @@ export const api = {
       ),
     preview: (token: string) =>
       request<InvitePreview>(`/api/invites/preview/${encodeURIComponent(token)}`),
+  },
+
+  users: {
+    /**
+     * Used by the smart cross-org 404 flow: when a resource lookup
+     * 404s in the active workspace, the frontend asks "do I have
+     * access to this in any of my orgs?" and offers a one-click
+     * switch to the org that holds it. Returns accessible=false if
+     * the resource doesn't exist or lives in an org the user has no
+     * membership in (the same response — no information disclosure).
+     */
+    checkResourceAccess: (resource_type: ResourceType, resource_id: string) =>
+      request<ResourceAccessCheck>("/api/users/me/resource-access-check", {
+        method: "POST",
+        body: JSON.stringify({ resource_type, resource_id }),
+      }),
   },
 
   team: {
