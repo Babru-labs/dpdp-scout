@@ -115,9 +115,15 @@ body {
   border-radius: 5pt;
   padding: 0.5cm 0.65cm;
   margin-bottom: 0.4cm;
-  page-break-inside: avoid;
-  break-inside: avoid;
+  /* No page-break-inside: avoid here. Cards can be taller than a page;
+     KeepTogether forces them to split anyway AND breaks thead repetition
+     on inner tables (BUG-008). Use sub-block keeps below instead. */
 }
+
+/* Glue the severity-pill + title row to whatever follows it (citation
+   or description) so we never orphan the title at the bottom of a page. */
+.gap-card > div:first-child { -pdf-keep-with-next: 1; }
+.gap-citation { -pdf-keep-with-next: 1; }
 
 .gap-severity-pill {
   display: inline-block;
@@ -153,6 +159,9 @@ body {
   letter-spacing: 0.5pt;
   color: #6b7280;
   margin-bottom: 4pt;
+  /* Keep "Affected resources" / "Remediation" labels glued to the
+     content they introduce — never orphan the label at page-bottom. */
+  -pdf-keep-with-next: 1;
 }
 
 .gap-resource {
@@ -172,10 +181,16 @@ body {
   color: #374151;
   line-height: 1.55;
   white-space: pre-line;
+  /* Remediation paragraphs are small enough to keep whole — never split
+     mid-paragraph. Safe to keep avoid here because they always fit. */
+  page-break-inside: avoid;
 }
 
 /* ── Findings table ──────────────────────────────────────── */
-.findings-store-group { page-break-inside: avoid; margin-bottom: 0.6cm; }
+/* No page-break-inside: avoid on the store-group wrapper. Wrapping the
+   table in KeepTogether suppresses thead repetition on the continuation
+   page (BUG-008). Let the table split naturally; <thead> repeats. */
+.findings-store-group { margin-bottom: 0.6cm; }
 .findings-table thead { display: table-header-group; }
 .findings-table tbody { display: table-row-group; }
 .findings-store-name {
@@ -187,6 +202,9 @@ body {
   border: 0.5pt solid #e5e7eb;
   border-bottom: none;
   border-radius: 4pt 4pt 0 0;
+  /* Keep the store-name banner glued to its table — don't orphan
+     the banner at the bottom of a page above an empty space. */
+  -pdf-keep-with-next: 1;
 }
 
 .findings-table {
