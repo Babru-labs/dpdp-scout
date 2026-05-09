@@ -211,3 +211,22 @@ customers tolerates the risk.
 **First noted:** Prompt 8 (auth Level 2), 2026-05-06
 **Severity:** MEDIUM -- attack requires squatting unverified email pre-OAuth
 **Blocking merge:** No (closed-beta tolerable)
+
+
+---
+
+## RESOLVED: CFN role name collision (was OPS-DEFER)
+
+Resolved by stack-suffixing the IAM role name via
+`!Sub "DPDPScoutScanner-${AWS::StackName}"` in both
+`backend/scanner-role.yaml` and the inline template served by
+`GET /api/connections/{id}/cloudformation`. Customers can now deploy
+multiple stacks per AWS account (separate workspaces, business units)
+and can delete-then-redeploy without name collision.
+
+Role permissions unchanged. Verify flow continues to work because the
+customer pastes the actual ARN from CloudFormation stack outputs --
+the backend never pattern-matches on role name.
+
+**First noted:** May 2026 AWS smoke (re-deployment with new ExternalId)
+**Resolved:** 2026-05-09
