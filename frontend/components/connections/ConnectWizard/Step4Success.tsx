@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { CheckCircle2, Loader2 } from "lucide-react";
 import { api } from "@/lib/api";
+import { mutationErrorMessage } from "@/lib/api-errors";
+import { InlineError } from "@/components/shared/InlineError";
 
 type WizardData = {
   connectionId: string;
@@ -27,7 +29,7 @@ export function Step4Success({ data, onScanStarted, onDone }: Props) {
       onDone();
       onScanStarted?.(result.scan_id);
     } catch (err) {
-      setScanError(err instanceof Error ? err.message : "Failed to start scan.");
+      setScanError(mutationErrorMessage(err, { action: "start scan" }));
       setIsStarting(false);
     }
   }
@@ -46,11 +48,7 @@ export function Step4Success({ data, onScanStarted, onDone }: Props) {
           {`Your AWS account${data.name ? ` "${data.name}"` : ""} is connected. You can now run scans whenever you'd like.`}
         </p>
 
-        {scanError && (
-          <p className="mt-4 rounded border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
-            {scanError}
-          </p>
-        )}
+        <InlineError message={scanError} className="mt-4" />
       </div>
 
       {/* Footer */}

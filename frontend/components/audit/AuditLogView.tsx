@@ -9,6 +9,7 @@ import {
   type AuditCategory,
   type AuditEvent,
 } from "@/lib/api";
+import { queryErrorMessage } from "@/lib/api-errors";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState } from "@/components/shared/EmptyState";
@@ -66,6 +67,7 @@ export function AuditLogView() {
     data,
     isLoading,
     isError,
+    error,
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
@@ -109,8 +111,8 @@ export function AuditLogView() {
           {isError && (
             <EmptyState
               icon={History}
-              title="Failed to load audit log"
-              description="Could not reach the backend."
+              title="Couldn't load audit log"
+              description={queryErrorMessage(error, { resource: "the audit log" })}
             />
           )}
           {!isLoading && events.length === 0 && (

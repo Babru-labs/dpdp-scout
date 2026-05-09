@@ -230,3 +230,22 @@ the backend never pattern-matches on role name.
 
 **First noted:** May 2026 AWS smoke (re-deployment with new ExternalId)
 **Resolved:** 2026-05-09
+
+
+---
+
+## UX-DEFER: optimistic mutations + error feedback for destructive actions
+
+React Query default behavior is "do not invalidate cache on error" — for
+actions like Delete, this means the row stays visible if the server
+rejected the delete, and the new InlineError pattern (PR after #24)
+tells the user why. However, if a mutation ever uses optimistic updates
+(`onMutate` writes to the cache before the request returns), the local
+state may already show the deletion before the error arrives. Audit
+destructive mutations for optimistic-update + error-recovery.
+
+Today no mutations use optimistic updates, so this entry is preventive —
+file a real BACKLOG bug when the first one is added.
+
+**First noted:** Generalized API error handling PR, 2026-05-09
+**Severity:** LOW (preventive; nothing is broken today)

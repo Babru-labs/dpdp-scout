@@ -30,18 +30,24 @@ vi.mock("@/components/auth/AuthProvider", () => ({
   }),
 }));
 
-vi.mock("@/lib/api", () => ({
-  api: {
-    notifications: {
-      listChannels: vi.fn(),
-      createChannel: vi.fn(),
-      updateChannel: vi.fn(),
-      deleteChannel: vi.fn(),
-      upsertPreference: vi.fn(),
-      testChannel: vi.fn(),
+// Spread the real module so ApiError is exposed (api-errors.ts uses
+// `instanceof ApiError`); only the api.notifications calls are mocked.
+vi.mock("@/lib/api", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
+  return {
+    ...actual,
+    api: {
+      notifications: {
+        listChannels: vi.fn(),
+        createChannel: vi.fn(),
+        updateChannel: vi.fn(),
+        deleteChannel: vi.fn(),
+        upsertPreference: vi.fn(),
+        testChannel: vi.fn(),
+      },
     },
-  },
-}));
+  };
+});
 
 import { api } from "@/lib/api";
 
@@ -175,16 +181,30 @@ describe("NotificationsView — channel card", () => {
     );
   });
 
-  it("Test button surfaces failure message", async () => {
+  it("Test button surfaces failure message via mutationErrorMessage", async () => {
+    const { ApiError } = await import("@/lib/api");
     vi.mocked(api.notifications.listChannels).mockResolvedValue([SLACK_CHANNEL]);
     vi.mocked(api.notifications.testChannel).mockRejectedValue(
-      new Error("502 Test send failed"),
+      new ApiError(502, "Test send failed"),
     );
     render(<NotificationsView />, { wrapper: createWrapper() });
     const btn = await screen.findByRole("button", { name: /^test$/i });
     fireEvent.click(btn);
-    expect(
-      await screen.findByText(/Test send failed/i),
-    ).toBeInTheDocument();
+    // mutationErrorMessage on a 5xx → "Couldn't test channel (server error 502). …"
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/test channel/i);
+    expect(alert).toHaveTextContent(/502/);
+  });
+
+  it("Test button surfaces network-failure message on TypeError", async () => {
+    vi.mocked(api.notifications.listChannels).mockResolvedValue([SLACK_CHANNEL]);
+    vi.mocked(api.notifications.testChannel).mockRejectedValue(
+      new TypeError("Failed to fetch"),
+    );
+    render(<NotificationsView />, { wrapper: createWrapper() });
+    const btn = await screen.findByRole("button", { name: /^test$/i });
+    fireEvent.click(btn);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/Can't reach the server/i);
   });
 });

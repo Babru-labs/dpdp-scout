@@ -14,23 +14,29 @@ vi.mock("@/components/auth/AuthProvider", () => ({
   useAuth: () => useAuthMock(),
 }));
 
-vi.mock("@/lib/api", () => ({
-  api: {
-    team: {
-      listMembers: vi.fn(),
-      changeRole: vi.fn(),
-      removeMember: vi.fn(),
+// Spread the real module so ApiError is available for the
+// api-errors helper's `instanceof ApiError` checks.
+vi.mock("@/lib/api", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
+  return {
+    ...actual,
+    api: {
+      team: {
+        listMembers: vi.fn(),
+        changeRole: vi.fn(),
+        removeMember: vi.fn(),
+      },
+      invites: {
+        list: vi.fn(),
+        create: vi.fn(),
+        revoke: vi.fn(),
+        resend: vi.fn(),
+      },
     },
-    invites: {
-      list: vi.fn(),
-      create: vi.fn(),
-      revoke: vi.fn(),
-      resend: vi.fn(),
-    },
-  },
-}));
+  };
+});
 
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 
 const ME = {
   id: "u-self",
@@ -99,6 +105,18 @@ describe("TeamView — admin", () => {
     await waitFor(() =>
       expect(api.team.changeRole).toHaveBeenCalledWith("u-other", "member"),
     );
+  });
+
+  it("change-role on 403 surfaces the permission-denied message via InlineError", async () => {
+    asAdmin();
+    vi.mocked(api.team.changeRole).mockRejectedValue(
+      new ApiError(403, '{"detail":"Forbidden"}'),
+    );
+    render(<TeamView />, { wrapper: createWrapper() });
+    const dropdown = await screen.findByLabelText(/Role for other@example.com/i);
+    fireEvent.change(dropdown, { target: { value: "member" } });
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/permission to change role/i);
   });
 });
 
