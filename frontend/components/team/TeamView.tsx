@@ -17,6 +17,8 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState } from "@/components/shared/EmptyState";
+import { InlineError } from "@/components/shared/InlineError";
+import { mutationErrorMessage } from "@/lib/api-errors";
 
 const ROLE_LABEL: Record<MembershipRole, string> = {
   admin: "Admin",
@@ -101,7 +103,7 @@ function InviteForm() {
       queryClient.invalidateQueries({ queryKey: ["team-invites"] });
     },
     onError: (err) => {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(mutationErrorMessage(err, { action: "send invitation" }));
       setSuccess(null);
     },
   });
@@ -158,9 +160,7 @@ function InviteForm() {
       {success && (
         <p className="mt-2 text-xs text-grade-a" role="status">{success}</p>
       )}
-      {error && (
-        <p className="mt-2 text-xs text-destructive" role="alert">{error}</p>
-      )}
+      <InlineError message={error} className="mt-2" />
     </section>
   );
 }
@@ -250,7 +250,7 @@ function MembersTable({
                             {
                               onError: (err) =>
                                 setActionError(
-                                  err instanceof Error ? err.message : String(err),
+                                  mutationErrorMessage(err, { action: "change role" }),
                                 ),
                             },
                           );
@@ -280,7 +280,7 @@ function MembersTable({
                           removeM.mutate(m.user_id, {
                             onError: (err) =>
                               setActionError(
-                                err instanceof Error ? err.message : String(err),
+                                mutationErrorMessage(err, { action: "remove member" }),
                               ),
                           });
                         }}
@@ -299,11 +299,7 @@ function MembersTable({
           </tbody>
         </table>
       </div>
-      {actionError && (
-        <p className="mt-2 text-xs text-destructive" role="alert">
-          {actionError}
-        </p>
-      )}
+      <InlineError message={actionError} className="mt-2" />
     </>
   );
 }
@@ -315,14 +311,23 @@ function MembersTable({
 function InvitesTable({ invites }: { invites: InviteResponse[] }) {
   const queryClient = useQueryClient();
   const [resendNotice, setResendNotice] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const revokeM = useMutation({
     mutationFn: (id: string) => api.invites.revoke(id),
+    onMutate: () => setActionError(null),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: ["team-invites"] }),
+    onError: (err) => setActionError(mutationErrorMessage(err, {
+      action: "revoke invitation",
+    })),
   });
   const resendM = useMutation({
     mutationFn: (id: string) => api.invites.resend(id),
+    onMutate: () => {
+      setActionError(null);
+      setResendNotice(null);
+    },
     onSuccess: (inv) => {
       // Resend mints a fresh token (we don't keep the original
       // plaintext server-side) — both links remain valid until the
@@ -333,6 +338,9 @@ function InvitesTable({ invites }: { invites: InviteResponse[] }) {
       );
       queryClient.invalidateQueries({ queryKey: ["team-invites"] });
     },
+    onError: (err) => setActionError(mutationErrorMessage(err, {
+      action: "resend invitation",
+    })),
   });
 
   return (
@@ -389,6 +397,7 @@ function InvitesTable({ invites }: { invites: InviteResponse[] }) {
         {resendNotice}
       </p>
     )}
+    <InlineError message={actionError} className="mt-2" />
     </>
   );
 }

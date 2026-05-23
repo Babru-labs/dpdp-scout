@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { api } from "@/lib/api";
-import { authErrorMessage } from "@/lib/auth-errors";
+import { authErrorMessage } from "@/lib/api-errors";
 import { useAuth } from "@/components/auth/AuthProvider";
 
 export default function LoginPage() {

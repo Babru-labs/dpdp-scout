@@ -4,6 +4,7 @@ import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { ApiError, api } from "@/lib/api";
+import { authErrorMessage } from "@/lib/api-errors";
 
 function ResetPasswordInner() {
   const router = useRouter();
@@ -29,14 +30,17 @@ function ResetPasswordInner() {
       setSuccess(true);
       setTimeout(() => router.replace("/login"), 1500);
     } catch (err) {
-      // Token-expired is the dominant failure mode here, but network
-      // errors deserve their own message — same distinction as login.
-      if (err instanceof TypeError && /fetch|network/i.test(err.message)) {
-        setError("Can't reach the server. Check your connection or try again.");
-      } else if (err instanceof ApiError && err.status >= 500) {
-        setError(`Server error (${err.status}). Please try again in a moment.`);
-      } else {
+      // 400/401/422 here means the token is invalid or expired — show
+      // token-specific copy. For network/server errors, defer to the
+      // shared authErrorMessage helper so the message stays consistent
+      // with login/signup.
+      if (
+        err instanceof ApiError &&
+        (err.status === 400 || err.status === 401 || err.status === 422)
+      ) {
         setError("Reset failed. The link may be expired — request a new one.");
+      } else {
+        setError(authErrorMessage(err));
       }
     } finally {
       setSubmitting(false);

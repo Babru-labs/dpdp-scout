@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { ChevronDown, ChevronUp, Loader2 } from "lucide-react";
 import { api } from "@/lib/api";
+import { verifyConnectionErrorMessage } from "@/lib/api-errors";
+import { InlineError } from "@/components/shared/InlineError";
 
 const ARN_RE = /^arn:aws:iam::\d{12}:role\/[\w+=,.@/-]+$/;
 
@@ -17,19 +19,6 @@ type Props = {
   onBack: () => void;
   onCancel: () => void;
 };
-
-function classifyError(raw: string, externalId: string): string {
-  if (raw.includes("does not match")) {
-    return `Role ARN format is invalid. Should look like arn:aws:iam::123456789012:role/YourRoleName`;
-  }
-  if (raw.includes("AccessDenied") || raw.includes("not authorized") || raw.includes("Role assumption failed")) {
-    return `We couldn't assume that role. Make sure the CloudFormation stack deployed successfully and the External ID matches: ${externalId}`;
-  }
-  if (raw.includes("NoSuchEntity") || raw.includes("not found") || raw.includes("does not exist")) {
-    return `We couldn't find that role. Did the CloudFormation deployment complete?`;
-  }
-  return raw;
-}
 
 export function Step3Verify({ data, onVerified, onBack, onCancel }: Props) {
   const [roleArn, setRoleArn] = useState("");
@@ -52,8 +41,7 @@ export function Step3Verify({ data, onVerified, onBack, onCancel }: Props) {
       await api.connections.verify(data.connectionId, { role_arn: roleArn });
       onVerified();
     } catch (err) {
-      const raw = err instanceof Error ? err.message : "Verification failed.";
-      setError(classifyError(raw, data.externalId));
+      setError(verifyConnectionErrorMessage(err, { externalId: data.externalId }));
     } finally {
       setIsVerifying(false);
     }
@@ -134,11 +122,7 @@ export function Step3Verify({ data, onVerified, onBack, onCancel }: Props) {
           </div>
         )}
 
-        {error && !isVerifying && (
-          <p className="rounded border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
-            {error}
-          </p>
-        )}
+        {!isVerifying && <InlineError message={error} />}
       </div>
 
       {/* Footer */}

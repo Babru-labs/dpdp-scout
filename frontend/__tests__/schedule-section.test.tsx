@@ -4,20 +4,24 @@ import { ScheduleSection } from "@/components/connections/ScheduleSection";
 import type { Schedule } from "@/lib/api";
 import { createWrapper } from "./helpers";
 
-vi.mock("@/lib/api", () => ({
-  api: {
-    schedules: {
-      get: vi.fn(),
-      create: vi.fn(),
-      update: vi.fn(),
-      delete: vi.fn(),
-      pause: vi.fn(),
-      resume: vi.fn(),
+vi.mock("@/lib/api", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
+  return {
+    ...actual,
+    api: {
+      schedules: {
+        get: vi.fn(),
+        create: vi.fn(),
+        update: vi.fn(),
+        delete: vi.fn(),
+        pause: vi.fn(),
+        resume: vi.fn(),
+      },
     },
-  },
-}));
+  };
+});
 
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -167,5 +171,20 @@ describe("ScheduleSection — form cadence toggling", () => {
         sample_size: 20,
       }),
     );
+  });
+
+  it("Save on 500 surfaces a server-error message via InlineError", async () => {
+    vi.mocked(api.schedules.create).mockRejectedValue(
+      new ApiError(500, '{"detail":"DB down"}'),
+    );
+    render(
+      <ScheduleSection connectionId="conn-1" schedule={null} disabled={false} />,
+      { wrapper: createWrapper() },
+    );
+    fireEvent.click(screen.getByRole("button", { name: /add schedule/i }));
+    fireEvent.click(screen.getByRole("button", { name: /save schedule/i }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/save schedule/i);
+    expect(alert).toHaveTextContent(/server error 500/i);
   });
 });

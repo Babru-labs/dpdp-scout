@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { api } from "@/lib/api";
-import { authErrorMessage } from "@/lib/auth-errors";
+import { authErrorMessage } from "@/lib/api-errors";
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");

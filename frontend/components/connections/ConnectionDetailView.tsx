@@ -16,8 +16,10 @@ import { cn } from "@/lib/utils";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState } from "@/components/shared/EmptyState";
+import { InlineError } from "@/components/shared/InlineError";
 import { WrongWorkspace } from "@/components/shared/WrongWorkspace";
 import { ApiError } from "@/lib/api";
+import { mutationErrorMessage, queryErrorMessage } from "@/lib/api-errors";
 import { ConnectWizard, type ResumeData } from "./ConnectWizard/index";
 import { ScheduleSection } from "./ScheduleSection";
 import { api, type ConnectionDetail, type ConnectionScanItem } from "@/lib/api";
@@ -275,6 +277,7 @@ export function ConnectionDetailView({ connectionId }: { connectionId: string })
   const [isWizardOpen, setIsWizardOpen] = useState(false);
   const [resumeData, setResumeData] = useState<ResumeData | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [overflowOpen, setOverflowOpen] = useState(false);
 
   const { data: conn, isLoading, isError, error } = useQuery({
@@ -305,11 +308,12 @@ export function ConnectionDetailView({ connectionId }: { connectionId: string })
 
   async function handleRunScan() {
     if (!conn) return;
+    setActionError(null);
     try {
       const result = await api.scans.start({ connection_id: conn.connection_id });
       router.push(`/scans/${result.scan_id}`);
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Failed to start scan.");
+      setActionError(mutationErrorMessage(err, { action: "start scan" }));
     }
   }
 
@@ -318,12 +322,13 @@ export function ConnectionDetailView({ connectionId }: { connectionId: string })
     if (!window.confirm(`Delete "${conn.name ?? conn.connection_id}"? This cannot be undone.`)) return;
     setIsDeleting(true);
     setOverflowOpen(false);
+    setActionError(null);
     try {
       await api.connections.delete(conn.connection_id);
       queryClient.invalidateQueries({ queryKey: ["connections"] });
       router.push("/connections");
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Failed to delete connection.");
+      setActionError(mutationErrorMessage(err, { action: "delete connection" }));
       setIsDeleting(false);
     }
   }
@@ -387,7 +392,7 @@ export function ConnectionDetailView({ connectionId }: { connectionId: string })
             <EmptyState
               icon={Link2}
               title="Couldn't load connection"
-              description="Something went wrong fetching this connection. Try refreshing the page."
+              description={queryErrorMessage(error, { resource: "this connection" })}
               action={
                 <Link
                   href="/connections"
@@ -478,6 +483,10 @@ export function ConnectionDetailView({ connectionId }: { connectionId: string })
 
       <main className="flex-1">
         <div className="mx-auto max-w-5xl px-8 py-8 space-y-8">
+
+          {/* Inline error from Run Scan / Delete actions. Lives at the
+              top so it's near the action buttons in the PageHeader. */}
+          <InlineError message={actionError} />
 
           {/* ── Connection info card ────────────────────────────────── */}
           <div className="rounded-lg border border-border bg-card p-6">

@@ -4,7 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { ApiError, api, type InvitePreview } from "@/lib/api";
-import { authErrorMessage } from "@/lib/auth-errors";
+import { authErrorMessage } from "@/lib/api-errors";
 import { useAuth } from "@/components/auth/AuthProvider";
 
 /**

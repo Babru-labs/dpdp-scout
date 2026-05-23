@@ -9,6 +9,8 @@ import {
   type Schedule,
   type ScheduleCadence,
 } from "@/lib/api";
+import { mutationErrorMessage } from "@/lib/api-errors";
+import { InlineError } from "@/components/shared/InlineError";
 
 type Props = {
   connectionId: string;
@@ -149,20 +151,29 @@ function ScheduleCard({
   onEdit: () => void;
 }) {
   const queryClient = useQueryClient();
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const pauseM = useMutation({
     mutationFn: () =>
       schedule.paused
         ? api.schedules.resume(connectionId)
         : api.schedules.pause(connectionId),
+    onMutate: () => setActionError(null),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: ["connection", connectionId] }),
+    onError: (err) => setActionError(mutationErrorMessage(err, {
+      action: schedule.paused ? "resume schedule" : "pause schedule",
+    })),
   });
 
   const deleteM = useMutation({
     mutationFn: () => api.schedules.delete(connectionId),
+    onMutate: () => setActionError(null),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: ["connection", connectionId] }),
+    onError: (err) => setActionError(mutationErrorMessage(err, {
+      action: "remove schedule",
+    })),
   });
 
   function handleDelete() {
@@ -192,6 +203,8 @@ function ScheduleCard({
           {schedule.paused ? "Paused" : "Active"}
         </span>
       </div>
+
+      <InlineError message={actionError} className="mb-3" />
 
       <div className="mb-4 grid grid-cols-3 gap-x-6 gap-y-3 border-y border-border py-3">
         <Field label="Sample size">
@@ -296,7 +309,7 @@ function ScheduleForm({
       onDone();
     },
     onError: (err) =>
-      setError(err instanceof Error ? err.message : "Failed to save schedule"),
+      setError(mutationErrorMessage(err, { action: "save schedule" })),
   });
 
   return (
@@ -393,11 +406,7 @@ function ScheduleForm({
         </FieldLabel>
       </div>
 
-      {error && (
-        <p className="text-xs text-destructive" role="alert">
-          {error}
-        </p>
-      )}
+      <InlineError message={error} />
 
       <div className="flex items-center justify-end gap-2">
         <button

@@ -27,6 +27,8 @@ import {
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState } from "@/components/shared/EmptyState";
+import { InlineError } from "@/components/shared/InlineError";
+import { mutationErrorMessage, queryErrorMessage } from "@/lib/api-errors";
 
 const EVENT_LABELS: Record<NotificationEventType, string> = {
   "scan.completed": "Scan completed",
@@ -43,7 +45,7 @@ const ALL_EVENTS: NotificationEventType[] = [
 export function NotificationsView() {
   const [adding, setAdding] = useState(false);
 
-  const { data: channels, isLoading, isError } = useQuery({
+  const { data: channels, isLoading, isError, error } = useQuery({
     queryKey: ["notification-channels"],
     queryFn: api.notifications.listChannels,
   });
@@ -76,8 +78,8 @@ export function NotificationsView() {
           {isError && (
             <EmptyState
               icon={Bell}
-              title="Failed to load channels"
-              description="Could not reach the backend."
+              title="Couldn't load notification channels"
+              description={queryErrorMessage(error, { resource: "notification channels" })}
             />
           )}
           {channels && channels.length === 0 && !adding && (
@@ -114,6 +116,8 @@ function ChannelCard({ channel }: { channel: NotificationChannel }) {
   const [testStatus, setTestStatus] = useState<"idle" | "ok" | "error">("idle");
   const [testError, setTestError] = useState<string | null>(null);
 
+  const [actionError, setActionError] = useState<string | null>(null);
+
   const testM = useMutation({
     mutationFn: () => api.notifications.testChannel(channel.id),
     onMutate: () => {
@@ -123,14 +127,18 @@ function ChannelCard({ channel }: { channel: NotificationChannel }) {
     onSuccess: () => setTestStatus("ok"),
     onError: (err) => {
       setTestStatus("error");
-      setTestError(err instanceof Error ? err.message : String(err));
+      setTestError(mutationErrorMessage(err, { action: "test channel" }));
     },
   });
 
   const deleteM = useMutation({
     mutationFn: () => api.notifications.deleteChannel(channel.id),
+    onMutate: () => setActionError(null),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: ["notification-channels"] }),
+    onError: (err) => setActionError(mutationErrorMessage(err, {
+      action: "remove channel",
+    })),
   });
 
   const Icon = channel.channel_type === "slack" ? MessageSquare : Mail;
@@ -208,11 +216,11 @@ function ChannelCard({ channel }: { channel: NotificationChannel }) {
         </button>
       </div>
 
-      {testStatus === "error" && testError && (
-        <p className="mt-3 text-xs text-destructive" role="alert">
-          {testError}
-        </p>
-      )}
+      <InlineError
+        message={testStatus === "error" ? testError : null}
+        className="mt-3"
+      />
+      <InlineError message={actionError} className="mt-3" />
     </div>
   );
 }
@@ -220,14 +228,19 @@ function ChannelCard({ channel }: { channel: NotificationChannel }) {
 
 function PreferenceList({ channel }: { channel: NotificationChannel }) {
   const queryClient = useQueryClient();
+  const [prefError, setPrefError] = useState<string | null>(null);
 
   const upsertM = useMutation({
     mutationFn: ({
       eventType, body,
     }: { eventType: NotificationEventType; body: { is_enabled: boolean; config: Record<string, unknown> } }) =>
       api.notifications.upsertPreference(channel.id, eventType, body),
+    onMutate: () => setPrefError(null),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: ["notification-channels"] }),
+    onError: (err) => setPrefError(mutationErrorMessage(err, {
+      action: "update notification preference",
+    })),
   });
 
   function getPref(et: NotificationEventType): NotificationPreference | undefined {
@@ -236,6 +249,7 @@ function PreferenceList({ channel }: { channel: NotificationChannel }) {
 
   return (
     <div className="space-y-2">
+      <InlineError message={prefError} />
       {ALL_EVENTS.map((et) => {
         const pref = getPref(et);
         const enabled = pref?.is_enabled ?? false;
@@ -359,7 +373,9 @@ function ChannelForm({
       onSaved();
     },
     onError: (err) =>
-      setError(err instanceof Error ? err.message : String(err)),
+      setError(mutationErrorMessage(err, {
+        action: initial ? "update channel" : "create channel",
+      })),
   });
 
   const isEdit = initial !== null;
@@ -454,11 +470,7 @@ function ChannelForm({
         </FieldLabel>
       )}
 
-      {error && (
-        <p className="text-xs text-destructive" role="alert">
-          {error}
-        </p>
-      )}
+      <InlineError message={error} />
 
       <div className="flex items-center justify-end gap-2">
         <button

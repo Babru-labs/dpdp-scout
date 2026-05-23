@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { Loader2 } from "lucide-react";
 import { api } from "@/lib/api";
+import { mutationErrorMessage } from "@/lib/api-errors";
+import { InlineError } from "@/components/shared/InlineError";
 
 const REGIONS = [
   { value: "ap-south-1",    label: "ap-south-1 — Mumbai" },
@@ -80,7 +82,7 @@ export function Step1NameRegion({
         cloudformationUrl: result.cloudformation_url,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create connection.");
+      setError(mutationErrorMessage(err, { action: "create connection" }));
     } finally {
       setIsLoading(false);
     }
@@ -137,11 +139,7 @@ export function Step1NameRegion({
           </div>
         </div>
 
-        {error && (
-          <p className="rounded border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
-            {error}
-          </p>
-        )}
+        <InlineError message={error} />
       </div>
 
       {/* Footer */}

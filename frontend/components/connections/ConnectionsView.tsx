@@ -7,10 +7,12 @@ import { Link2 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState } from "@/components/shared/EmptyState";
+import { InlineError } from "@/components/shared/InlineError";
 import { ConnectionTable, ConnectionTableSkeleton } from "./ConnectionTable";
 import { ConnectWizard, type ResumeData } from "./ConnectWizard/index";
 import type { Connection } from "@/lib/api";
 import { api } from "@/lib/api";
+import { mutationErrorMessage, queryErrorMessage } from "@/lib/api-errors";
 import { useAuth } from "@/components/auth/AuthProvider";
 
 export function ConnectionsView() {
@@ -24,8 +26,9 @@ export function ConnectionsView() {
   const [resumeData, setResumeData] = useState<ResumeData | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
 
-  const { data: connections, isLoading, isError } = useQuery({
+  const { data: connections, isLoading, isError, error } = useQuery({
     queryKey: ["connections"],
     queryFn: api.connections.list,
   });
@@ -46,10 +49,11 @@ export function ConnectionsView() {
   }
 
   function handleRunScan(connectionId: string) {
+    setScanError(null);
     api.scans
       .start({ connection_id: connectionId })
       .then((result) => router.push(`/scans/${result.scan_id}`))
-      .catch((err) => alert(err instanceof Error ? err.message : "Failed to start scan."));
+      .catch((err) => setScanError(mutationErrorMessage(err, { action: "start scan" })));
   }
 
   function handleResumeSetup(conn: Connection) {
@@ -85,7 +89,7 @@ export function ConnectionsView() {
       await api.connections.delete(connectionId);
       queryClient.invalidateQueries({ queryKey: ["connections"] });
     } catch (err) {
-      setDeleteError(err instanceof Error ? err.message : "Failed to delete connection.");
+      setDeleteError(mutationErrorMessage(err, { action: "delete connection" }));
     } finally {
       setDeletingId(null);
     }
@@ -105,8 +109,8 @@ export function ConnectionsView() {
     if (isError) return (
       <EmptyState
         icon={Link2}
-        title="Failed to load connections"
-        description="Could not reach the backend. Make sure the server is running on port 8000."
+        title="Couldn't load connections"
+        description={queryErrorMessage(error, { resource: "connections" })}
       />
     );
     if (!connections || connections.length === 0) return (
@@ -132,11 +136,8 @@ export function ConnectionsView() {
     );
     return (
       <>
-        {deleteError && (
-          <p className="mb-4 rounded border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
-            {deleteError}
-          </p>
-        )}
+        <InlineError message={deleteError} className="mb-4" />
+        <InlineError message={scanError} className="mb-4" />
         <ConnectionTable
           connections={connections}
           onRunScan={handleRunScan}
